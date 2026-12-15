@@ -415,7 +415,7 @@ func main() {
 		if cut < 2 {
 			cut = len(data)
 		}
-		lm.Train(data[:cut], *steps, *seq, *rate, *seed+1)
+		lm.TrainFull(data[:cut], *steps, *seq, *rate, *seed+1)
 		if cut < len(data) {
 			fmt.Printf("validation loss %.4f\n", lm.Evaluate(data[cut:], *seq))
 		}

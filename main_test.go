@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -198,7 +199,7 @@ func TestTransformerLMTrainingAndPersistence(t *testing.T) {
 	}
 	data := []byte("abcabcabcabcabcabcabcabc")
 	before := lm.Evaluate(data, 8)
-	lm.Train(data, 12, 8, 0.01, 3)
+	lm.TrainFull(data, 12, 8, 0.003, 3)
 	after := lm.Evaluate(data, 8)
 	if after >= before {
 		t.Fatalf("el entrenamiento no redujo loss: antes=%v después=%v", before, after)
@@ -213,6 +214,31 @@ func TestTransformerLMTrainingAndPersistence(t *testing.T) {
 	}
 	if got := loaded.Generate("ab", 3, 0.8, 5); len(got) != 5 {
 		t.Fatalf("generación cargada inesperada: %q", got)
+	}
+}
+
+func TestFullBackwardGradientQ(t *testing.T) {
+	lm, err := NewTransformerLM(AttentionConfig{Dim: 4, Heads: 2, KVHeads: 1, RoPE: NewRotaryEmbedding(10000)}, 1, 8, 51)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("abc")
+	graph, loss := lm.fullLoss(data)
+	graph.backward(loss)
+	parameter := &lm.Stack.Blocks[0].Attention.WQ[0]
+	analytic := graph.params[parameter].grad
+	original := *parameter
+	epsilon := 1e-5
+	*parameter = original + epsilon
+	plusGraph, plusLoss := lm.fullLoss(data)
+	_ = plusGraph
+	*parameter = original - epsilon
+	minusGraph, minusLoss := lm.fullLoss(data)
+	_ = minusGraph
+	*parameter = original
+	numeric := (plusLoss.value - minusLoss.value) / (2 * epsilon)
+	if math.Abs(analytic-numeric) > 2e-3 {
+		t.Fatalf("gradiente Q incorrecto: analytic=%f numeric=%f", analytic, numeric)
 	}
 }
 

@@ -1,0 +1,313 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"math/rand"
+)
+
+const (
+	opConst = iota
+	opAdd
+	opSub
+	opMul
+	opExp
+	opLog
+	opSqrt
+	opTanh
+	opInv
+)
+
+type adValue struct {
+	value, grad float64
+	a, b        *adValue
+	op          int
+}
+
+type adGraph struct {
+	nodes  []*adValue
+	params map[*float64]*adValue
+	order  []*float64
+}
+
+func newADGraph() *adGraph { return &adGraph{params: make(map[*float64]*adValue)} }
+func (g *adGraph) node(value float64, op int, a, b *adValue) *adValue {
+	n := &adValue{value: value, op: op, a: a, b: b}
+	g.nodes = append(g.nodes, n)
+	return n
+}
+func (g *adGraph) constant(value float64) *adValue { return g.node(value, opConst, nil, nil) }
+func (g *adGraph) parameter(pointer *float64) *adValue {
+	if n, ok := g.params[pointer]; ok {
+		return n
+	}
+	n := g.node(*pointer, opConst, nil, nil)
+	g.params[pointer] = n
+	g.order = append(g.order, pointer)
+	return n
+}
+func (g *adGraph) add(a, b *adValue) *adValue { return g.node(a.value+b.value, opAdd, a, b) }
+func (g *adGraph) sub(a, b *adValue) *adValue { return g.node(a.value-b.value, opSub, a, b) }
+func (g *adGraph) mul(a, b *adValue) *adValue { return g.node(a.value*b.value, opMul, a, b) }
+func (g *adGraph) exp(a *adValue) *adValue    { return g.node(math.Exp(a.value), opExp, a, nil) }
+func (g *adGraph) log(a *adValue) *adValue {
+	return g.node(math.Log(math.Max(a.value, 1e-12)), opLog, a, nil)
+}
+func (g *adGraph) sqrt(a *adValue) *adValue {
+	return g.node(math.Sqrt(math.Max(a.value, 1e-12)), opSqrt, a, nil)
+}
+func (g *adGraph) inv(a *adValue) *adValue                  { return g.node(1/math.Max(a.value, 1e-12), opInv, a, nil) }
+func (g *adGraph) tanh(a *adValue) *adValue                 { return g.node(math.Tanh(a.value), opTanh, a, nil) }
+func (g *adGraph) scale(a *adValue, value float64) *adValue { return g.mul(a, g.constant(value)) }
+func (g *adGraph) sum(values []*adValue) *adValue {
+	result := g.constant(0)
+	for _, value := range values {
+		result = g.add(result, value)
+	}
+	return result
+}
+
+func (g *adGraph) backward(loss *adValue) {
+	loss.grad = 1
+	for i := len(g.nodes) - 1; i >= 0; i-- {
+		n := g.nodes[i]
+		if n.grad == 0 {
+			continue
+		}
+		switch n.op {
+		case opAdd:
+			n.a.grad += n.grad
+			n.b.grad += n.grad
+		case opSub:
+			n.a.grad += n.grad
+			n.b.grad -= n.grad
+		case opMul:
+			n.a.grad += n.grad * n.b.value
+			n.b.grad += n.grad * n.a.value
+		case opExp:
+			n.a.grad += n.grad * n.value
+		case opLog:
+			n.a.grad += n.grad / math.Max(n.a.value, 1e-12)
+		case opSqrt:
+			n.a.grad += n.grad / (2 * math.Max(n.value, 1e-12))
+		case opTanh:
+			n.a.grad += n.grad * (1 - n.value*n.value)
+		case opInv:
+			n.a.grad -= n.grad / (math.Max(n.a.value, 1e-12) * math.Max(n.a.value, 1e-12))
+		}
+	}
+}
+
+type trainParam struct {
+	pointer       *float64
+	first, second float64
+}
+type fullTransformerStep struct {
+	loss   float64
+	params []trainParam
+}
+
+func adVector(g *adGraph, values []float64) []*adValue {
+	result := make([]*adValue, len(values))
+	for i := range values {
+		result[i] = g.constant(values[i])
+	}
+	return result
+}
+func adAddVectors(g *adGraph, a, b []*adValue) []*adValue {
+	result := make([]*adValue, len(a))
+	for i := range a {
+		result[i] = g.add(a[i], b[i])
+	}
+	return result
+}
+func adProject(g *adGraph, input, matrix []*adValue, rows, cols int) []*adValue {
+	result := make([]*adValue, cols)
+	for col := 0; col < cols; col++ {
+		result[col] = g.constant(0)
+		for row := 0; row < rows; row++ {
+			result[col] = g.add(result[col], g.mul(input[row], matrix[row*cols+col]))
+		}
+	}
+	return result
+}
+func adRMSNorm(g *adGraph, input, weights []*adValue, eps float64) []*adValue {
+	mean := g.constant(0)
+	for _, value := range input {
+		mean = g.add(mean, g.mul(value, value))
+	}
+	mean = g.scale(mean, 1/float64(len(input)))
+	inverse := g.inv(g.sqrt(g.add(mean, g.constant(eps))))
+	result := make([]*adValue, len(input))
+	for i := range input {
+		result[i] = g.mul(g.mul(input[i], inverse), weights[i])
+	}
+	return result
+}
+
+func adRotate(g *adGraph, vector []*adValue, position int, base float64) {
+	for i := 0; i+1 < len(vector); i += 2 {
+		frequency := math.Pow(base, -float64(i)/float64(len(vector)))
+		cosine, sine := math.Cos(float64(position)*frequency), math.Sin(float64(position)*frequency)
+		x, y := vector[i], vector[i+1]
+		vector[i] = g.sub(g.scale(x, cosine), g.scale(y, sine))
+		vector[i+1] = g.add(g.scale(x, sine), g.scale(y, cosine))
+	}
+}
+
+func adLinearParams(g *adGraph, values []float64) []*adValue {
+	result := make([]*adValue, len(values))
+	for i := range values {
+		result[i] = g.parameter(&values[i])
+	}
+	return result
+}
+
+func (m *TransformerLM) fullForward(g *adGraph, tokens []byte) [][]*adValue {
+	states := make([][]*adValue, len(tokens))
+	for i, token := range tokens {
+		vector := make([]*adValue, m.Dim)
+		for d := 0; d < m.Dim; d++ {
+			vector[d] = g.parameter(&m.Embeddings[int(token)*m.Dim+d])
+		}
+		states[i] = vector
+	}
+	for _, block := range m.Stack.Blocks {
+		normWeights := adLinearParams(g, block.Attention.Norm.Weight)
+		ffnNormWeights := adLinearParams(g, block.FFNNorm.Weight)
+		wq, wk, wv, wo := adLinearParams(g, block.Attention.WQ), adLinearParams(g, block.Attention.WK), adLinearParams(g, block.Attention.WV), adLinearParams(g, block.Attention.WO)
+		up, gate, down := adLinearParams(g, block.FFN.WUp), adLinearParams(g, block.FFN.WGate), adLinearParams(g, block.FFN.WDown)
+		headDim := block.Attention.Config.Dim / block.Attention.Config.Heads
+		groups := block.Attention.Config.Heads / block.Attention.Config.KVHeads
+		keys := make([][][]*adValue, block.Attention.Config.KVHeads)
+		values := make([][][]*adValue, block.Attention.Config.KVHeads)
+		nextStates := make([][]*adValue, len(states))
+		for position, input := range states {
+			normalized := adRMSNorm(g, input, normWeights, block.Attention.Norm.Eps)
+			q := adProject(g, normalized, wq, m.Dim, m.Dim)
+			key := adProject(g, normalized, wk, m.Dim, m.Dim)
+			value := adProject(g, normalized, wv, m.Dim, m.Dim)
+			for head := 0; head < block.Attention.Config.KVHeads; head++ {
+				k := append([]*adValue(nil), key[head*groups*headDim:(head*groups+1)*headDim]...)
+				v := append([]*adValue(nil), value[head*groups*headDim:(head*groups+1)*headDim]...)
+				adRotate(g, k, position, block.Attention.Config.RoPE.Base)
+				keys[head] = append(keys[head], k)
+				values[head] = append(values[head], v)
+			}
+			for head := 0; head < block.Attention.Config.Heads; head++ {
+				adRotate(g, q[head*headDim:(head+1)*headDim], position, block.Attention.Config.RoPE.Base)
+			}
+			attention := make([]*adValue, m.Dim)
+			for i := range attention {
+				attention[i] = g.constant(0)
+			}
+			for head := 0; head < block.Attention.Config.Heads; head++ {
+				kvHead := head / groups
+				scores := make([]*adValue, len(keys[kvHead]))
+				for pos, k := range keys[kvHead] {
+					score := g.constant(0)
+					for d := 0; d < headDim; d++ {
+						score = g.add(score, g.mul(q[head*headDim+d], k[d]))
+					}
+					scores[pos] = g.scale(score, 1/math.Sqrt(float64(headDim)))
+				}
+				maxScore := math.Inf(-1)
+				for _, score := range scores {
+					if score.value > maxScore {
+						maxScore = score.value
+					}
+				}
+				probabilities := make([]*adValue, len(scores))
+				denominator := g.constant(0)
+				for i, score := range scores {
+					probabilities[i] = g.exp(g.sub(score, g.constant(maxScore)))
+					denominator = g.add(denominator, probabilities[i])
+				}
+				for i := range probabilities {
+					probabilities[i] = g.mul(probabilities[i], g.inv(denominator))
+				}
+				for pos, v := range values[kvHead] {
+					for d := 0; d < headDim; d++ {
+						attention[head*headDim+d] = g.add(attention[head*headDim+d], g.mul(probabilities[pos], v[d]))
+					}
+				}
+			}
+			attended := adProject(g, attention, wo, m.Dim, m.Dim)
+			state := adAddVectors(g, input, attended)
+			normalizedFFN := adRMSNorm(g, state, ffnNormWeights, block.FFNNorm.Eps)
+			upValue := adProject(g, normalizedFFN, up, m.Dim, block.FFN.Intermediate)
+			gateValue := adProject(g, normalizedFFN, gate, m.Dim, block.FFN.Intermediate)
+			for i := range upValue {
+				sigmoid := g.inv(g.add(g.constant(1), g.exp(g.scale(gateValue[i], -1))))
+				gateValue[i] = g.mul(upValue[i], g.mul(gateValue[i], sigmoid))
+			}
+			ffnValue := adProject(g, gateValue, down, block.FFN.Intermediate, m.Dim)
+			nextStates[position] = adAddVectors(g, state, ffnValue)
+		}
+		states = nextStates
+	}
+	finalWeights := adLinearParams(g, m.Stack.Norm.Weight)
+	outputs := make([][]*adValue, len(states))
+	for i := range states {
+		outputs[i] = adRMSNorm(g, states[i], finalWeights, m.Stack.Norm.Eps)
+	}
+	return outputs
+}
+
+func (m *TransformerLM) fullLoss(tokens []byte) (*adGraph, *adValue) {
+	g := newADGraph()
+	states := m.fullForward(g, tokens[:len(tokens)-1])
+	loss := g.constant(0)
+	for position, state := range states {
+		logits := make([]*adValue, m.VocabSize)
+		target := int(tokens[position+1])
+		for token := 0; token < m.VocabSize; token++ {
+			logits[token] = g.constant(0)
+			for d := 0; d < m.Dim; d++ {
+				logits[token] = g.add(logits[token], g.mul(state[d], g.parameter(&m.Embeddings[token*m.Dim+d])))
+			}
+		}
+		exponentials := make([]*adValue, m.VocabSize)
+		denominator := g.constant(0)
+		for token, logit := range logits {
+			exponentials[token] = g.exp(logit)
+			denominator = g.add(denominator, exponentials[token])
+		}
+		loss = g.add(loss, g.sub(g.log(denominator), logits[target]))
+	}
+	return g, g.scale(loss, 1/float64(len(states)))
+}
+
+// TrainFull ejecuta backward sobre cada parámetro del stack: embeddings, Q/K/V/O,
+// RMSNorm, residuales, RoPE y las tres proyecciones de SwiGLU.
+func (m *TransformerLM) TrainFull(data []byte, steps, sequenceLength int, rate float64, seed int64) {
+	if len(data) < 2 {
+		panic("el corpus debe tener al menos dos tokens")
+	}
+	random := rand.New(rand.NewSource(seed))
+	moments := make(map[*float64][2]float64)
+	for step := 1; step <= steps; step++ {
+		window := min(len(data), max(2, sequenceLength+1))
+		start := random.Intn(max(1, len(data)-window+1))
+		tokens := data[start:min(len(data), start+window)]
+		graph, loss := m.fullLoss(tokens)
+		graph.backward(loss)
+		for pointer, node := range graph.params {
+			moment := moments[pointer]
+			value := node.grad
+			norm := math.Abs(value)
+			if norm > 1 {
+				value /= norm
+			}
+			moment[0] = 0.9*moment[0] + 0.1*value
+			moment[1] = 0.999*moment[1] + 0.001*value*value
+			moments[pointer] = moment
+			pointerValue := *pointer
+			_ = pointerValue
+			*pointer -= rate * moment[0] / (math.Sqrt(moment[1]) + 1e-8)
+		}
+		if step == 1 || step%100 == 0 || step == steps {
+			fmt.Printf("full step %d/%d loss %.4f\n", step, steps, loss.value)
+		}
+	}
+}

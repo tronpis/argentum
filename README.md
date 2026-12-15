@@ -112,7 +112,7 @@ go run . generate-transformer \
   -model transformer.gob -prompt "Hola " -length 100
 ```
 
-La ruta actual usa teacher forcing y Adam para ajustar los embeddings atados a la cabeza de salida; el stack de atención y FFN queda congelado. Esto permite entrenar y guardar un modelo funcional sin ocultar que todavía falta implementar el backward completo de atención, RoPE y SwiGLU para ajustar todas las capas.
+La ruta `train-transformer` usa teacher forcing, autodiferenciación reversa y Adam para actualizar embeddings atados, proyecciones Q/K/V/O, RoPE, RMSNorm, conexiones residuales y las tres matrices de SwiGLU en todas las capas del stack.
 
 ## Desarrollo
 
