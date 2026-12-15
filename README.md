@@ -99,6 +99,21 @@ lm, _ := NewTransformerLM(AttentionConfig{
 texto := lm.Generate("Hola ", 100, 0.8, 42)
 ```
 
+También se puede entrenar desde la CLI:
+
+```bash
+go run . train-transformer \
+  -data corpus.txt \
+  -model transformer.gob \
+  -dim 64 -heads 4 -kv-heads 2 -layers 2 \
+  -intermediate 256 -steps 1000 -seq 64 -lr 0.001 -seed 42
+
+go run . generate-transformer \
+  -model transformer.gob -prompt "Hola " -length 100
+```
+
+La ruta actual usa teacher forcing y Adam para ajustar los embeddings atados a la cabeza de salida; el stack de atención y FFN queda congelado. Esto permite entrenar y guardar un modelo funcional sin ocultar que todavía falta implementar el backward completo de atención, RoPE y SwiGLU para ajustar todas las capas.
+
 ## Desarrollo
 
 ```bash

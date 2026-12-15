@@ -384,6 +384,58 @@ func main() {
 		for _, item := range m.nearestTokens(*text, *nearest) {
 			fmt.Printf("token=%d score=%.6f\n", item.Token, item.Score)
 		}
+	case "train-transformer":
+		fs := flag.NewFlagSet("train-transformer", flag.ExitOnError)
+		dataPath := fs.String("data", "", "archivo de texto para entrenar")
+		modelPath := fs.String("model", "transformer.gob", "archivo de salida")
+		dim := fs.Int("dim", 64, "dimensión del modelo")
+		heads := fs.Int("heads", 4, "cantidad de cabezas de consulta")
+		kvHeads := fs.Int("kv-heads", 2, "cantidad de cabezas K/V para GQA")
+		layers := fs.Int("layers", 2, "capas Transformer")
+		intermediate := fs.Int("intermediate", 256, "dimensión intermedia de SwiGLU")
+		steps := fs.Int("steps", 1000, "pasos de entrenamiento")
+		seq := fs.Int("seq", 64, "longitud de contexto")
+		rate := fs.Float64("lr", 0.001, "tasa de aprendizaje")
+		seed := fs.Int64("seed", 42, "semilla reproducible")
+		fs.Parse(os.Args[2:])
+		if *dataPath == "" {
+			fmt.Fprintln(os.Stderr, "falta -data")
+			os.Exit(2)
+		}
+		data, err := os.ReadFile(*dataPath)
+		if err != nil {
+			panic(err)
+		}
+		config := AttentionConfig{Dim: *dim, Heads: *heads, KVHeads: *kvHeads, RoPE: NewRotaryEmbedding(10000)}
+		lm, err := NewTransformerLM(config, *layers, *intermediate, *seed)
+		if err != nil {
+			panic(err)
+		}
+		cut := len(data) * 9 / 10
+		if cut < 2 {
+			cut = len(data)
+		}
+		lm.Train(data[:cut], *steps, *seq, *rate, *seed+1)
+		if cut < len(data) {
+			fmt.Printf("validation loss %.4f\n", lm.Evaluate(data[cut:], *seq))
+		}
+		if err := SaveTransformerLM(*modelPath, lm); err != nil {
+			panic(err)
+		}
+		fmt.Printf("transformer guardado en %s\n", *modelPath)
+	case "generate-transformer":
+		fs := flag.NewFlagSet("generate-transformer", flag.ExitOnError)
+		modelPath := fs.String("model", "transformer.gob", "modelo Transformer")
+		prompt := fs.String("prompt", "", "texto inicial")
+		length := fs.Int("length", 200, "bytes a generar")
+		temperature := fs.Float64("temperature", 0.8, "temperatura")
+		seed := fs.Int64("seed", 42, "semilla")
+		fs.Parse(os.Args[2:])
+		lm, err := LoadTransformerLM(*modelPath)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Print(lm.Generate(*prompt, *length, *temperature, *seed))
 	case "generate":
 		fs := flag.NewFlagSet("generate", flag.ExitOnError)
 		modelPath := fs.String("model", "argentum.gob", "modelo")
@@ -415,6 +467,12 @@ Tokenizar:
 
 Embeddings:
   go run . embed -model argentum.gob -text "Hola mundo" -nearest 5
+
+Entrenar Transformer:
+  go run . train-transformer -data corpus.txt -model transformer.gob -steps 1000
+
+Generar con Transformer:
+  go run . generate-transformer -model transformer.gob -prompt "Hola " -length 100
 
 El modelo trabaja a nivel de byte y está pensado para aprendizaje, prototipos y
 entornos sin dependencias. Para mejores resultados, usa un corpus de texto amplio.`)

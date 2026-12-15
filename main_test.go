@@ -191,6 +191,31 @@ func TestTransformerLM(t *testing.T) {
 	}
 }
 
+func TestTransformerLMTrainingAndPersistence(t *testing.T) {
+	lm, err := NewTransformerLM(AttentionConfig{Dim: 4, Heads: 2, KVHeads: 1, RoPE: NewRotaryEmbedding(10000)}, 1, 8, 41)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("abcabcabcabcabcabcabcabc")
+	before := lm.Evaluate(data, 8)
+	lm.Train(data, 12, 8, 0.01, 3)
+	after := lm.Evaluate(data, 8)
+	if after >= before {
+		t.Fatalf("el entrenamiento no redujo loss: antes=%v después=%v", before, after)
+	}
+	path := t.TempDir() + "/transformer.gob"
+	if err := SaveTransformerLM(path, lm); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadTransformerLM(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Generate("ab", 3, 0.8, 5); len(got) != 5 {
+		t.Fatalf("generación cargada inesperada: %q", got)
+	}
+}
+
 func TestLossAndGradientsFinite(t *testing.T) {
 	m := newModel(12, 1)
 	loss, g := m.lossAndGradients([]byte("hola mundo hola mundo"))
