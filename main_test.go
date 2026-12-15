@@ -45,6 +45,45 @@ func TestRotaryEmbeddingInverse(t *testing.T) {
 	}
 }
 
+func TestMaskedSelfAttentionCausalAndCache(t *testing.T) {
+	attention := NewMaskedSelfAttention(AttentionConfig{Dim: 4, Heads: 2, KVHeads: 1, RoPE: NewRotaryEmbedding(10000)}, 9)
+	for i := range attention.WQ {
+		attention.WQ[i] = 0
+		attention.WK[i] = 0
+		attention.WV[i] = 0
+		attention.WO[i] = 0
+	}
+	for i := 0; i < 4; i++ {
+		attention.WQ[i*4+i] = 1
+		attention.WK[i*4+i] = 1
+		attention.WV[i*4+i] = 1
+		attention.WO[i*4+i] = 1
+	}
+	sequence := [][]float64{{1, 0, 0, 0}, {0, 2, 0, 0}, {0, 0, 3, 0}}
+	full := attention.Forward(sequence)
+	prefix := attention.Forward(sequence[:1])
+	for i := range full[0] {
+		if diff := full[0][i] - prefix[0][i]; diff > 1e-9 || diff < -1e-9 {
+			t.Fatalf("se atendió el futuro en dimensión %d", i)
+		}
+	}
+	cache := attention.NewCache()
+	incremental := make([][]float64, len(sequence))
+	for i, input := range sequence {
+		incremental[i] = attention.Append(cache, input, i)
+	}
+	for position := range full {
+		for i := range full[position] {
+			if diff := full[position][i] - incremental[position][i]; diff > 1e-9 || diff < -1e-9 {
+				t.Fatalf("cache difiere en posición %d dimensión %d", position, i)
+			}
+		}
+	}
+	if len(cache.Keys) != 1 || len(cache.Keys[0]) != 3 {
+		t.Fatalf("KV cache GQA inesperado: %#v", cache.Keys)
+	}
+}
+
 func TestLossAndGradientsFinite(t *testing.T) {
 	m := newModel(12, 1)
 	loss, g := m.lossAndGradients([]byte("hola mundo hola mundo"))
