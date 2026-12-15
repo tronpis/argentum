@@ -56,6 +56,7 @@ go build -o argentum .
 - **FFN:** `SwiGLU` aplica SiLU sobre una compuerta, mezcla características dentro de cada token y proyecta de vuelta a `Dim`.
 - **Bloque:** `TransformerBlock` encadena atención causal → residual → RMSNorm → SwiGLU → residual.
 - **Stack:** `TransformerStack` permite apilar N bloques y aplica RMSNorm final con un KV Cache por capa.
+- **LM completo:** `TransformerLM` conecta embeddings, stack y cabeza de logits atada para inferencia causal.
 - **Objetivo:** entropía cruzada para predecir el byte siguiente.
 - **Optimización:** Adam con clipping por norma global, más estable que SGD simple.
 - **Validación:** reserva automáticamente el 10% final del corpus y muestra `validation loss`.
@@ -88,6 +89,15 @@ next := stack.Append(cache, tokenEmbedding, position)
 ```
 
 Cada capa mantiene su propio cache de claves y valores; la ruta incremental solo calcula el token nuevo en todas las capas y conserva el contexto anterior.
+
+`TransformerLM` ofrece una API de extremo a extremo: convierte tokens en embeddings, ejecuta el stack, calcula logits mediante weight tying con la matriz de embeddings y genera texto reutilizando el KV Cache. Sus parámetros se pueden crear así:
+
+```go
+lm, _ := NewTransformerLM(AttentionConfig{
+    Dim: 256, Heads: 8, KVHeads: 2, RoPE: NewRotaryEmbedding(10000),
+}, 6, 1024, 42)
+texto := lm.Generate("Hola ", 100, 0.8, 42)
+```
 
 ## Desarrollo
 

@@ -175,6 +175,22 @@ func TestTransformerStackValidation(t *testing.T) {
 	}
 }
 
+func TestTransformerLM(t *testing.T) {
+	lm, err := NewTransformerLM(AttentionConfig{Dim: 4, Heads: 2, KVHeads: 1, RoPE: NewRotaryEmbedding(10000)}, 2, 12, 31)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := lm.Tokenizer.Encode("hola")
+	states := lm.Forward(tokens)
+	if len(states) != len(tokens) || len(states[0]) != 4 {
+		t.Fatalf("salida LM inesperada: %dx%d", len(states), len(states[0]))
+	}
+	generated := lm.Generate("hola", 5, 0.8, 7)
+	if len([]byte(generated)) != len(tokens)+5 {
+		t.Fatalf("longitud generada inesperada: %d", len([]byte(generated)))
+	}
+}
+
 func TestLossAndGradientsFinite(t *testing.T) {
 	m := newModel(12, 1)
 	loss, g := m.lossAndGradients([]byte("hola mundo hola mundo"))
