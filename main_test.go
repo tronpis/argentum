@@ -18,6 +18,20 @@ func TestTokenizerRoundTrip(t *testing.T) {
 	}
 }
 
+func TestEmbeddings(t *testing.T) {
+	m := newModel(10, 7)
+	vector := m.TextEmbedding("hola")
+	if len(vector) != 10 {
+		t.Fatalf("dimensión inesperada: %d", len(vector))
+	}
+	if score := cosineSimilarity(vector, vector); score < 0.999999 {
+		t.Fatalf("un vector no es similar a sí mismo: %f", score)
+	}
+	if got := len(m.nearestTokens("hola", 3)); got != 3 {
+		t.Fatalf("cantidad de vecinos inesperada: %d", got)
+	}
+}
+
 func TestLossAndGradientsFinite(t *testing.T) {
 	m := newModel(12, 1)
 	loss, g := m.lossAndGradients([]byte("hola mundo hola mundo"))

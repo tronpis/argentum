@@ -16,13 +16,13 @@ import (
 const vocabSize = 256
 
 type Model struct {
-	Hidden    int
-	Tokenizer Tokenizer
-	Wx        []float64 // vocab -> hidden
-	Wh        []float64 // hidden -> hidden
-	B         []float64
-	Why       []float64 // hidden -> vocab
-	By        []float64
+	Hidden     int
+	Tokenizer  Tokenizer
+	Embeddings []float64 // token -> vector
+	Wh         []float64 // hidden -> hidden
+	B          []float64
+	Why        []float64 // hidden -> vocab
+	By         []float64
 }
 
 type gradients struct {
@@ -31,11 +31,11 @@ type gradients struct {
 
 func newModel(hidden int, seed int64) *Model {
 	r := rand.New(rand.NewSource(seed))
-	m := &Model{Hidden: hidden, Tokenizer: NewByteTokenizer(), Wx: make([]float64, vocabSize*hidden), Wh: make([]float64, hidden*hidden), B: make([]float64, hidden), Why: make([]float64, hidden*vocabSize), By: make([]float64, vocabSize)}
+	m := &Model{Hidden: hidden, Tokenizer: NewByteTokenizer(), Embeddings: make([]float64, vocabSize*hidden), Wh: make([]float64, hidden*hidden), B: make([]float64, hidden), Why: make([]float64, hidden*vocabSize), By: make([]float64, vocabSize)}
 	// Xavier-like initialization keeps the first recurrent steps stable.
 	stdIn := 1.0 / math.Sqrt(float64(hidden))
-	for i := range m.Wx {
-		m.Wx[i] = (r.Float64()*2 - 1) * stdIn
+	for i := range m.Embeddings {
+		m.Embeddings[i] = (r.Float64()*2 - 1) * stdIn
 	}
 	for i := range m.Wh {
 		m.Wh[i] = (r.Float64()*2 - 1) * stdIn
@@ -74,7 +74,7 @@ func (m *Model) lossAndGradients(input []byte) (float64, *gradients) {
 	for step := 0; step < t; step++ {
 		x := int(input[step])
 		for j := 0; j < m.Hidden; j++ {
-			v := m.B[j] + m.Wx[x*m.Hidden+j]
+			v := m.B[j] + m.Embeddings[x*m.Hidden+j]
 			for k := 0; k < m.Hidden; k++ {
 				v += m.Wh[k*m.Hidden+j] * h[step][k]
 			}
@@ -158,7 +158,7 @@ func newAdam(hidden int) *adam { return &adam{m: newGradients(hidden), v: newGra
 
 func (a *adam) apply(m *Model, g *gradients, rate, clip float64) {
 	all := [][]float64{g.Wx, g.Wh, g.B, g.Why, g.By}
-	params := [][]float64{m.Wx, m.Wh, m.B, m.Why, m.By}
+	params := [][]float64{m.Embeddings, m.Wh, m.B, m.Why, m.By}
 	first := [][]float64{a.m.Wx, a.m.Wh, a.m.B, a.m.Why, a.m.By}
 	second := [][]float64{a.v.Wx, a.v.Wh, a.v.B, a.v.Why, a.v.By}
 	norm := 0.0
@@ -236,7 +236,7 @@ func (m *Model) step(prev []float64, token byte) []float64 {
 	next := make([]float64, m.Hidden)
 	x := int(token)
 	for j := range next {
-		v := m.B[j] + m.Wx[x*m.Hidden+j]
+		v := m.B[j] + m.Embeddings[x*m.Hidden+j]
 		for k := 0; k < m.Hidden; k++ {
 			v += prev[k] * m.Wh[k*m.Hidden+j]
 		}
@@ -363,6 +363,21 @@ func main() {
 		tokenizer := NewByteTokenizer()
 		tokens := tokenizer.Encode(*text)
 		fmt.Printf("tokenizer: %s\nids: %v\ntokens: %v\ndecoded: %q\n", tokenizer, tokens, tokenizer.TokenStrings(tokens), tokenizer.Decode(tokens))
+	case "embed":
+		fs := flag.NewFlagSet("embed", flag.ExitOnError)
+		modelPath := fs.String("model", "argentum.gob", "modelo entrenado")
+		text := fs.String("text", "", "texto a convertir en embedding")
+		nearest := fs.Int("nearest", 5, "cantidad de tokens similares a mostrar")
+		fs.Parse(os.Args[2:])
+		m, err := loadModel(*modelPath)
+		if err != nil {
+			panic(err)
+		}
+		vector := m.TextEmbedding(*text)
+		fmt.Printf("dimension: %d\nembedding: %v\n", len(vector), vector)
+		for _, item := range m.nearestTokens(*text, *nearest) {
+			fmt.Printf("token=%d score=%.6f\n", item.Token, item.Score)
+		}
 	case "generate":
 		fs := flag.NewFlagSet("generate", flag.ExitOnError)
 		modelPath := fs.String("model", "argentum.gob", "modelo")
@@ -391,6 +406,9 @@ Generar:
 
 Tokenizar:
   go run . tokenize -text "Hola, mundo 🌎"
+
+Embeddings:
+  go run . embed -model argentum.gob -text "Hola mundo" -nearest 5
 
 El modelo trabaja a nivel de byte y está pensado para aprendizaje, prototipos y
 entornos sin dependencias. Para mejores resultados, usa un corpus de texto amplio.`)
