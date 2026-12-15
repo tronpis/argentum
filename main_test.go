@@ -84,6 +84,29 @@ func TestMaskedSelfAttentionCausalAndCache(t *testing.T) {
 	}
 }
 
+func TestRMSNormAndResidual(t *testing.T) {
+	norm := NewRMSNorm(3, 1e-6)
+	input := []float64{3, 4, 0}
+	output := norm.Apply(input)
+	if output[0] < 1.03 || output[0] > 1.05 || output[1] < 1.37 || output[1] > 1.40 {
+		t.Fatalf("RMSNorm inesperado: %v", output)
+	}
+	attention := NewMaskedSelfAttention(AttentionConfig{Dim: 4, Heads: 2, KVHeads: 1}, 2)
+	for i := range attention.WQ {
+		attention.WQ[i] = 0
+		attention.WK[i] = 0
+		attention.WV[i] = 0
+		attention.WO[i] = 0
+	}
+	inputVector := []float64{1, -2, 3, -4}
+	out := attention.Forward([][]float64{inputVector})[0]
+	for i := range inputVector {
+		if out[i] != inputVector[i] {
+			t.Fatalf("residual no preserva la entrada: %v", out)
+		}
+	}
+}
+
 func TestLossAndGradientsFinite(t *testing.T) {
 	m := newModel(12, 1)
 	loss, g := m.lossAndGradients([]byte("hola mundo hola mundo"))

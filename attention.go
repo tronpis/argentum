@@ -16,6 +16,7 @@ type AttentionConfig struct {
 
 type MaskedSelfAttention struct {
 	Config         AttentionConfig
+	Norm           RMSNorm
 	WQ, WK, WV, WO []float64
 }
 
@@ -41,7 +42,7 @@ func NewMaskedSelfAttention(config AttentionConfig, seed int64) *MaskedSelfAtten
 	if config.RoPE.Base <= 1 {
 		config.RoPE = NewRotaryEmbedding(10000)
 	}
-	a := &MaskedSelfAttention{Config: config}
+	a := &MaskedSelfAttention{Config: config, Norm: NewRMSNorm(config.Dim, 1e-6)}
 	a.WQ = make([]float64, config.Dim*config.Dim)
 	a.WK = make([]float64, config.Dim*config.Dim)
 	a.WV = make([]float64, config.Dim*config.Dim)
@@ -129,9 +130,11 @@ func (a *MaskedSelfAttention) Forward(sequence [][]float64) [][]float64 {
 // Append añade un token al KV cache y calcula únicamente su salida. Es la ruta
 // eficiente para generación autoregresiva y evita recalcular el prefijo.
 func (a *MaskedSelfAttention) Append(cache *KVCache, input []float64, position int) []float64 {
-	q := a.project(input, a.WQ)
-	key := a.project(input, a.WK)
-	value := a.project(input, a.WV)
+	// Pre-Norm: la subcapa ve RMSNorm(x), mientras que el residual conserva x.
+	normalized := a.Norm.Apply(input)
+	q := a.project(normalized, a.WQ)
+	key := a.project(normalized, a.WK)
+	value := a.project(normalized, a.WV)
 	headDim := a.Config.Dim / a.Config.Heads
 	groups := a.Config.Heads / a.Config.KVHeads
 	for head := 0; head < a.Config.KVHeads; head++ {
@@ -144,5 +147,5 @@ func (a *MaskedSelfAttention) Append(cache *KVCache, input []float64, position i
 	for head := 0; head < a.Config.Heads; head++ {
 		a.Config.RoPE.Apply(q[head*headDim:(head+1)*headDim], position)
 	}
-	return a.attend(q, cache, position)
+	return addResidual(input, a.attend(q, cache, position))
 }
