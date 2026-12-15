@@ -53,6 +53,8 @@ go build -o argentum .
 - **Atención:** `MaskedSelfAttention` aplica máscara causal, GQA configurable y RoPE sobre Q/K.
 - **KV Cache:** `Append` procesa un token nuevo sin recalcular el prefijo completo.
 - **Estabilidad:** RMSNorm Pre-Norm normaliza la entrada de cada subcapa y una conexión residual conserva el flujo `x + subcapa(x)`.
+- **FFN:** `SwiGLU` aplica SiLU sobre una compuerta, mezcla características dentro de cada token y proyecta de vuelta a `Dim`.
+- **Bloque:** `TransformerBlock` encadena atención causal → residual → RMSNorm → SwiGLU → residual.
 - **Objetivo:** entropía cruzada para predecir el byte siguiente.
 - **Optimización:** Adam con clipping por norma global, más estable que SGD simple.
 - **Validación:** reserva automáticamente el 10% final del corpus y muestra `validation loss`.
@@ -70,6 +72,8 @@ RoPE se aplica al estado oculto en cada posición durante entrenamiento y genera
 El módulo `MaskedSelfAttention` está disponible para la ruta Transformer: con `Heads=8` y `KVHeads=2`, por ejemplo, cuatro cabezas de consulta comparten cada grupo de claves y valores (GQA), reduciendo memoria del KV Cache. `Forward` procesa una secuencia con máscara causal; `Append` mantiene un cache incremental para decodificación autoregresiva. La implementación deja MLA como una optimización posterior: primero proyecta Q/K/V completos y luego puede sustituirse por una proyección latente sin cambiar la interfaz del cache.
 
 La capa aplica RMSNorm antes de proyectar Q/K/V (Pre-Norm) y devuelve la suma residual de la entrada con la salida de atención. Esto permite apilar subcapas sin perder el camino de gradiente y mantiene estable la escala de activaciones.
+
+`SwiGLU` no mezcla tokens entre sí: recibe un vector por token, expande su dimensión, aplica `SiLU(W_gate x) * (W_up x)` y lo proyecta con `W_down`. `TransformerBlock` aplica esta FFN después de la atención y conserva el KV Cache para la ruta incremental.
 
 ## Desarrollo
 

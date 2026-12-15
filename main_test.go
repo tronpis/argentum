@@ -107,6 +107,43 @@ func TestRMSNormAndResidual(t *testing.T) {
 	}
 }
 
+func TestSwiGLUIsTokenIndependent(t *testing.T) {
+	ffn := NewSwiGLU(4, 12, 5)
+	a := []float64{1, 2, 3, 4}
+	b := []float64{-1, 0, 2, 1}
+	outputs := ffn.Apply(a)
+	outputsB := ffn.Apply(b)
+	if len(outputs) != 4 || len(outputsB) != 4 {
+		t.Fatal("dimensión FFN inválida")
+	}
+	// Cambiar otro token no puede cambiar la salida de a.
+	again := ffn.Apply(a)
+	for i := range outputs {
+		if outputs[i] != again[i] {
+			t.Fatal("la FFN mezcló tokens")
+		}
+	}
+}
+
+func TestTransformerBlockCache(t *testing.T) {
+	config := AttentionConfig{Dim: 4, Heads: 2, KVHeads: 1, RoPE: NewRotaryEmbedding(10000)}
+	block := NewTransformerBlock(config, 12, 13)
+	sequence := [][]float64{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}
+	full := block.Forward(sequence)
+	cache := block.Attention.NewCache()
+	incremental := make([][]float64, len(sequence))
+	for i, input := range sequence {
+		incremental[i] = block.Append(cache, input, i)
+	}
+	for position := range full {
+		for i := range full[position] {
+			if diff := full[position][i] - incremental[position][i]; diff > 1e-9 || diff < -1e-9 {
+				t.Fatalf("bloque y cache difieren en %d/%d", position, i)
+			}
+		}
+	}
+}
+
 func TestLossAndGradientsFinite(t *testing.T) {
 	m := newModel(12, 1)
 	loss, g := m.lossAndGradients([]byte("hola mundo hola mundo"))
