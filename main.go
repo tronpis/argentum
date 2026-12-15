@@ -16,12 +16,13 @@ import (
 const vocabSize = 256
 
 type Model struct {
-	Hidden int
-	Wx     []float64 // vocab -> hidden
-	Wh     []float64 // hidden -> hidden
-	B      []float64
-	Why    []float64 // hidden -> vocab
-	By     []float64
+	Hidden    int
+	Tokenizer Tokenizer
+	Wx        []float64 // vocab -> hidden
+	Wh        []float64 // hidden -> hidden
+	B         []float64
+	Why       []float64 // hidden -> vocab
+	By        []float64
 }
 
 type gradients struct {
@@ -30,7 +31,7 @@ type gradients struct {
 
 func newModel(hidden int, seed int64) *Model {
 	r := rand.New(rand.NewSource(seed))
-	m := &Model{Hidden: hidden, Wx: make([]float64, vocabSize*hidden), Wh: make([]float64, hidden*hidden), B: make([]float64, hidden), Why: make([]float64, hidden*vocabSize), By: make([]float64, vocabSize)}
+	m := &Model{Hidden: hidden, Tokenizer: NewByteTokenizer(), Wx: make([]float64, vocabSize*hidden), Wh: make([]float64, hidden*hidden), B: make([]float64, hidden), Why: make([]float64, hidden*vocabSize), By: make([]float64, vocabSize)}
 	// Xavier-like initialization keeps the first recurrent steps stable.
 	stdIn := 1.0 / math.Sqrt(float64(hidden))
 	for i := range m.Wx {
@@ -192,7 +193,7 @@ func sample(m *Model, prompt string, length int, temperature float64, seed int64
 		temperature = 1
 	}
 	r := rand.New(rand.NewSource(seed))
-	out := []byte(prompt)
+	out := m.Tokenizer.Encode(prompt)
 	state := make([]float64, m.Hidden)
 	for _, token := range out {
 		state = m.step(state, token)
@@ -228,7 +229,7 @@ func sample(m *Model, prompt string, length int, temperature float64, seed int64
 		out = append(out, byte(next))
 		state = m.step(state, byte(next))
 	}
-	return string(out)
+	return m.Tokenizer.Decode(out)
 }
 
 func (m *Model) step(prev []float64, token byte) []float64 {
@@ -340,19 +341,28 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
+		tokenizer := NewByteTokenizer()
+		tokens := tokenizer.Encode(string(data))
 		m := newModel(*hidden, *seed)
 		cut := len(data) * 9 / 10
 		if cut < 2 {
 			cut = len(data)
 		}
-		train(data[:cut], m, *steps, *seq, *rate, *seed+1)
-		if cut < len(data) {
-			fmt.Printf("validation loss %.4f\n", evaluate(data[cut:], m, *seq))
+		train(tokens[:cut], m, *steps, *seq, *rate, *seed+1)
+		if cut < len(tokens) {
+			fmt.Printf("validation loss %.4f\n", evaluate(tokens[cut:], m, *seq))
 		}
 		if err := saveModel(*modelPath, m); err != nil {
 			panic(err)
 		}
 		fmt.Printf("modelo guardado en %s\n", *modelPath)
+	case "tokenize":
+		fs := flag.NewFlagSet("tokenize", flag.ExitOnError)
+		text := fs.String("text", "", "texto que se quiere inspeccionar")
+		fs.Parse(os.Args[2:])
+		tokenizer := NewByteTokenizer()
+		tokens := tokenizer.Encode(*text)
+		fmt.Printf("tokenizer: %s\nids: %v\ntokens: %v\ndecoded: %q\n", tokenizer, tokens, tokenizer.TokenStrings(tokens), tokenizer.Decode(tokens))
 	case "generate":
 		fs := flag.NewFlagSet("generate", flag.ExitOnError)
 		modelPath := fs.String("model", "argentum.gob", "modelo")
@@ -378,6 +388,9 @@ Entrenar:
 
 Generar:
   go run . generate -model argentum.gob -prompt "Érase una vez " -length 300
+
+Tokenizar:
+  go run . tokenize -text "Hola, mundo 🌎"
 
 El modelo trabaja a nivel de byte y está pensado para aprendizaje, prototipos y
 entornos sin dependencias. Para mejores resultados, usa un corpus de texto amplio.`)

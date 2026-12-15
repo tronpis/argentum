@@ -6,6 +6,18 @@ import (
 	"testing"
 )
 
+func TestTokenizerRoundTrip(t *testing.T) {
+	tokenizer := NewByteTokenizer()
+	text := "Hola, mundo 🌎"
+	tokens := tokenizer.Encode(text)
+	if len(tokens) == 0 || tokenizer.Decode(tokens) != text {
+		t.Fatalf("round-trip inválido: %v", tokens)
+	}
+	if tokenizer.VocabSize != 256 {
+		t.Fatalf("vocabulario inesperado: %d", tokenizer.VocabSize)
+	}
+}
+
 func TestLossAndGradientsFinite(t *testing.T) {
 	m := newModel(12, 1)
 	loss, g := m.lossAndGradients([]byte("hola mundo hola mundo"))

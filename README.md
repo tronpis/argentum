@@ -27,6 +27,9 @@ go run . generate \
   -prompt "Érase una vez " \
   -length 300 \
   -temperature 0.8
+
+# Inspecciona la tokenización de un texto
+go run . tokenize -text "Hola, mundo 🌎"
 ```
 
 También se puede compilar como binario:
@@ -39,7 +42,7 @@ go build -o argentum .
 
 ## Diseño
 
-- **Tokenización:** cada byte UTF-8 es un token, con vocabulario fijo de 256 símbolos.
+- **Tokenización:** `Tokenizer` byte-level explícito (`argentum-byte-v1`), con vocabulario fijo de 256 tokens, round-trip UTF-8 y persistencia junto con el modelo.
 - **Modelo:** RNN `tanh` con matrices de entrada, recurrente y de salida.
 - **Objetivo:** entropía cruzada para predecir el byte siguiente.
 - **Optimización:** Adam con clipping por norma global, más estable que SGD simple.
@@ -48,6 +51,8 @@ go build -o argentum .
 - **Formato:** los pesos se guardan con `encoding/gob`.
 
 El entrenamiento corrige causalmente el objetivo para predecir el token siguiente, usa ventanas aleatorias del corpus y reinicia el estado oculto en cada ventana. Un corpus pequeño puede memorizarse con pocos pasos; para texto coherente hace falta más datos y más entrenamiento. La temperatura baja hace la salida más determinista, mientras que una temperatura alta aumenta la variedad.
+
+El tokenizer trabaja a nivel de byte, una elección robusta para un modelo pequeño: no hay tokens desconocidos y cualquier texto UTF-8 puede reconstruirse exactamente. El comando `tokenize` muestra los IDs, la representación hexadecimal y el texto reconstruido.
 
 ## Desarrollo
 
