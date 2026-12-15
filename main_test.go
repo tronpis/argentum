@@ -1,0 +1,50 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLossAndGradientsFinite(t *testing.T) {
+	m := newModel(12, 1)
+	loss, g := m.lossAndGradients([]byte("hola mundo hola mundo"))
+	if loss <= 0 || loss != loss {
+		t.Fatalf("loss inválida: %v", loss)
+	}
+	for _, values := range [][]float64{g.Wx, g.Wh, g.B, g.Why, g.By} {
+		for _, v := range values {
+			if v != v || v > 1e10 || v < -1e10 {
+				t.Fatalf("gradiente inválido: %v", v)
+			}
+		}
+	}
+}
+
+func TestTrainingAndPersistence(t *testing.T) {
+	m := newModel(16, 2)
+	corpus := []byte("argentum aprende texto. argentum aprende texto. ")
+	before, _ := m.lossAndGradients(corpus)
+	train(corpus, m, 20, 24, 0.03, 3)
+	after, _ := m.lossAndGradients(corpus)
+	if after >= before {
+		t.Fatalf("el entrenamiento no redujo la pérdida: antes=%v después=%v", before, after)
+	}
+	path := filepath.Join(t.TempDir(), "model.gob")
+	if err := saveModel(path, m); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadModel(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Hidden != m.Hidden || len(loaded.Wh) != len(m.Wh) {
+		t.Fatal("modelo cargado incompleto")
+	}
+	if got := sample(loaded, "ar", 12, 0.8, 4); len(got) != 14 {
+		t.Fatalf("longitud generada inesperada: %d", len(got))
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}

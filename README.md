@@ -1,2 +1,60 @@
-# argentum
-AI programmed in Go
+# Argentum
+
+Argentum es un modelo de lenguaje autoregresivo pequeño, entrenable y ejecutable en Go. Está implementado desde cero usando únicamente la biblioteca estándar: no necesita Python, CUDA ni servicios externos.
+
+El modelo usa una red recurrente `tanh` a nivel de byte y backpropagation through time (BPTT). No pretende competir con un LLM moderno; es una base clara para aprender cómo funcionan el entrenamiento causal, la predicción del siguiente token, el muestreo y la persistencia de pesos.
+
+## Requisitos
+
+- Go 1.22 o posterior.
+- Un archivo de texto como corpus.
+
+## Uso rápido
+
+```bash
+# Entrena y guarda los pesos
+go run . train \
+  -data corpus.txt \
+  -model argentum.gob \
+  -hidden 128 \
+  -steps 5000 \
+  -seq 64 \
+  -lr 0.05
+
+# Genera texto a partir de un prompt
+go run . generate \
+  -model argentum.gob \
+  -prompt "Érase una vez " \
+  -length 300 \
+  -temperature 0.8
+```
+
+También se puede compilar como binario:
+
+```bash
+go build -o argentum .
+./argentum train -data corpus.txt -model argentum.gob
+./argentum generate -model argentum.gob -prompt "Hola "
+```
+
+## Diseño
+
+- **Tokenización:** cada byte UTF-8 es un token, con vocabulario fijo de 256 símbolos.
+- **Modelo:** RNN `tanh` con matrices de entrada, recurrente y de salida.
+- **Objetivo:** entropía cruzada para predecir el byte siguiente.
+- **Optimización:** descenso de gradiente estocástico con clipping de gradientes.
+- **Formato:** los pesos se guardan con `encoding/gob`.
+
+El entrenamiento usa ventanas aleatorias del corpus y reinicia el estado oculto en cada ventana. Un corpus pequeño puede memorizarse con pocos pasos; para texto coherente hace falta más datos y más entrenamiento. La temperatura baja hace la salida más determinista, mientras que una temperatura alta aumenta la variedad.
+
+## Desarrollo
+
+```bash
+gofmt -w main.go
+go test ./...
+go vet ./...
+```
+
+## Licencia
+
+Consulta [LICENSE](LICENSE).

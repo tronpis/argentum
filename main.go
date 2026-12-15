@@ -1,0 +1,328 @@
+// Argentum es un modelo de lenguaje autoregresivo pequeño y educativo escrito
+// únicamente con la biblioteca estándar de Go. Usa un RNN tanh a nivel de byte
+// para que pueda entrenarse y ejecutarse sin Python, CUDA ni dependencias externas.
+package main
+
+import (
+	"encoding/gob"
+	"flag"
+	"fmt"
+	"math"
+	"math/rand"
+	"os"
+	"time"
+)
+
+const vocabSize = 256
+
+type Model struct {
+	Hidden int
+	Wx     []float64 // vocab -> hidden
+	Wh     []float64 // hidden -> hidden
+	B      []float64
+	Why    []float64 // hidden -> vocab
+	By     []float64
+}
+
+type gradients struct {
+	Wx, Wh, B, Why, By []float64
+}
+
+func newModel(hidden int, seed int64) *Model {
+	r := rand.New(rand.NewSource(seed))
+	m := &Model{Hidden: hidden, Wx: make([]float64, vocabSize*hidden), Wh: make([]float64, hidden*hidden), B: make([]float64, hidden), Why: make([]float64, hidden*vocabSize), By: make([]float64, vocabSize)}
+	// Xavier-like initialization keeps the first recurrent steps stable.
+	stdIn := 1.0 / math.Sqrt(float64(hidden))
+	for i := range m.Wx {
+		m.Wx[i] = (r.Float64()*2 - 1) * stdIn
+	}
+	for i := range m.Wh {
+		m.Wh[i] = (r.Float64()*2 - 1) * stdIn
+	}
+	for i := range m.Why {
+		m.Why[i] = (r.Float64()*2 - 1) * stdIn
+	}
+	return m
+}
+
+func newGradients(hidden int) *gradients {
+	return &gradients{make([]float64, vocabSize*hidden), make([]float64, hidden*hidden), make([]float64, hidden), make([]float64, hidden*vocabSize), make([]float64, vocabSize)}
+}
+
+func (g *gradients) zero() {
+	for _, a := range [][]float64{g.Wx, g.Wh, g.B, g.Why, g.By} {
+		for i := range a {
+			a[i] = 0
+		}
+	}
+}
+
+// lossAndGradients hace forward y BPTT sobre una secuencia de bytes. El objetivo
+// de cada posición es el byte siguiente, como en un language model causal.
+func (m *Model) lossAndGradients(input []byte) (float64, *gradients) {
+	if len(input) < 2 {
+		return 0, newGradients(m.Hidden)
+	}
+	t := len(input) - 1
+	h := make([][]float64, t+1)
+	for i := range h {
+		h[i] = make([]float64, m.Hidden)
+	}
+	probs := make([][]float64, t)
+	loss := 0.0
+	for step := 0; step < t; step++ {
+		x := int(input[step])
+		for j := 0; j < m.Hidden; j++ {
+			v := m.B[j] + m.Wx[x*m.Hidden+j]
+			for k := 0; k < m.Hidden; k++ {
+				v += m.Wh[k*m.Hidden+j] * h[step][k]
+			}
+			h[step+1][j] = math.Tanh(v)
+		}
+		logits := make([]float64, vocabSize)
+		maxLogit := math.Inf(-1)
+		for c := 0; c < vocabSize; c++ {
+			v := m.By[c]
+			for j := 0; j < m.Hidden; j++ {
+				v += h[step+1][j] * m.Why[j*vocabSize+c]
+			}
+			logits[c] = v
+			if v > maxLogit {
+				maxLogit = v
+			}
+		}
+		p := make([]float64, vocabSize)
+		sum := 0.0
+		for c := range p {
+			p[c] = math.Exp(logits[c] - maxLogit)
+			sum += p[c]
+		}
+		for c := range p {
+			p[c] /= sum
+		}
+		target := int(input[step])
+		loss -= math.Log(math.Max(p[target], 1e-12))
+		probs[step] = p
+	}
+	g := newGradients(m.Hidden)
+	dhNext := make([]float64, m.Hidden)
+	for step := t - 1; step >= 0; step-- {
+		dlogits := make([]float64, vocabSize)
+		copy(dlogits, probs[step])
+		dlogits[int(input[step])]--
+		for c := 0; c < vocabSize; c++ {
+			g.By[c] += dlogits[c]
+		}
+		for j := 0; j < m.Hidden; j++ {
+			for c := 0; c < vocabSize; c++ {
+				g.Why[j*vocabSize+c] += h[step+1][j] * dlogits[c]
+			}
+		}
+		dh := make([]float64, m.Hidden)
+		copy(dh, dhNext)
+		for j := 0; j < m.Hidden; j++ {
+			for c := 0; c < vocabSize; c++ {
+				dh[j] += m.Why[j*vocabSize+c] * dlogits[c]
+			}
+		}
+		dpre := make([]float64, m.Hidden)
+		for j := 0; j < m.Hidden; j++ {
+			dpre[j] = dh[j] * (1 - h[step+1][j]*h[step+1][j])
+			g.B[j] += dpre[j]
+			g.Wx[int(input[step])*m.Hidden+j] += dpre[j]
+		}
+		for k := 0; k < m.Hidden; k++ {
+			for j := 0; j < m.Hidden; j++ {
+				g.Wh[k*m.Hidden+j] += h[step][k] * dpre[j]
+			}
+		}
+		for k := 0; k < m.Hidden; k++ {
+			dhNext[k] = 0
+			for j := 0; j < m.Hidden; j++ {
+				dhNext[k] += m.Wh[k*m.Hidden+j] * dpre[j]
+			}
+		}
+	}
+	return loss / float64(t), g
+}
+
+func (m *Model) apply(g *gradients, rate float64, clip float64) {
+	all := [][]float64{g.Wx, g.Wh, g.B, g.Why, g.By}
+	params := [][]float64{m.Wx, m.Wh, m.B, m.Why, m.By}
+	for n, grad := range all {
+		for i, v := range grad {
+			if v > clip {
+				v = clip
+			}
+			if v < -clip {
+				v = -clip
+			}
+			params[n][i] -= rate * v / float64(1)
+		}
+	}
+}
+
+func sample(m *Model, prompt string, length int, temperature float64, seed int64) string {
+	if temperature <= 0 {
+		temperature = 1
+	}
+	r := rand.New(rand.NewSource(seed))
+	out := []byte(prompt)
+	state := make([]float64, m.Hidden)
+	for _, token := range out {
+		state = m.step(state, token)
+	}
+	for i := 0; i < length; i++ {
+		logits := make([]float64, vocabSize)
+		max := math.Inf(-1)
+		for c := range logits {
+			v := m.By[c]
+			for j := 0; j < m.Hidden; j++ {
+				v += state[j] * m.Why[j*vocabSize+c]
+			}
+			logits[c] = v / temperature
+			if v > max {
+				max = v
+			}
+		}
+		probs := make([]float64, vocabSize)
+		sum := 0.0
+		for c := range probs {
+			probs[c] = math.Exp(logits[c] - max)
+			sum += probs[c]
+		}
+		q := r.Float64() * sum
+		next := 0
+		for c, p := range probs {
+			q -= p
+			if q <= 0 {
+				next = c
+				break
+			}
+		}
+		out = append(out, byte(next))
+		state = m.step(state, byte(next))
+	}
+	return string(out)
+}
+
+func (m *Model) step(prev []float64, token byte) []float64 {
+	next := make([]float64, m.Hidden)
+	x := int(token)
+	for j := range next {
+		v := m.B[j] + m.Wx[x*m.Hidden+j]
+		for k := 0; k < m.Hidden; k++ {
+			v += prev[k] * m.Wh[k*m.Hidden+j]
+		}
+		next[j] = math.Tanh(v)
+	}
+	return next
+}
+
+func saveModel(path string, m *Model) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return gob.NewEncoder(f).Encode(m)
+}
+func loadModel(path string) (*Model, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var m Model
+	err = gob.NewDecoder(f).Decode(&m)
+	return &m, err
+}
+
+func train(data []byte, m *Model, steps, seq int, rate float64, seed int64) {
+	if len(data) < 2 {
+		panic("el corpuso debe tener al menos dos bytes")
+	}
+	r := rand.New(rand.NewSource(seed))
+	avg := 0.0
+	for step := 1; step <= steps; step++ {
+		start := r.Intn(max(1, len(data)-seq))
+		end := min(len(data), start+seq)
+		loss, g := m.lossAndGradients(data[start:end])
+		m.apply(g, rate, 5)
+		avg = 0.99*avg + 0.01*loss
+		if step == 1 || step%100 == 0 || step == steps {
+			fmt.Printf("step %d/%d  loss %.4f  smooth %.4f\n", step, steps, loss, avg)
+		}
+	}
+}
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		return
+	}
+	switch os.Args[1] {
+	case "train":
+		fs := flag.NewFlagSet("train", flag.ExitOnError)
+		dataPath := fs.String("data", "", "archivo de texto para entrenar")
+		modelPath := fs.String("model", "argentum.gob", "archivo de salida")
+		hidden := fs.Int("hidden", 128, "tamaño del estado oculto")
+		steps := fs.Int("steps", 2000, "pasos de entrenamiento")
+		seq := fs.Int("seq", 64, "longitud de contexto")
+		rate := fs.Float64("lr", 0.05, "tasa de aprendizaje")
+		fs.Parse(os.Args[2:])
+		if *dataPath == "" {
+			fmt.Fprintln(os.Stderr, "falta -data")
+			os.Exit(2)
+		}
+		data, err := os.ReadFile(*dataPath)
+		if err != nil {
+			panic(err)
+		}
+		m := newModel(*hidden, time.Now().UnixNano())
+		train(data, m, *steps, *seq, *rate, time.Now().UnixNano())
+		if err := saveModel(*modelPath, m); err != nil {
+			panic(err)
+		}
+		fmt.Printf("modelo guardado en %s\n", *modelPath)
+	case "generate":
+		fs := flag.NewFlagSet("generate", flag.ExitOnError)
+		modelPath := fs.String("model", "argentum.gob", "modelo")
+		prompt := fs.String("prompt", "", "texto inicial")
+		length := fs.Int("length", 200, "bytes a generar")
+		temp := fs.Float64("temperature", 0.8, "temperatura")
+		seed := fs.Int64("seed", time.Now().UnixNano(), "semilla")
+		fs.Parse(os.Args[2:])
+		m, err := loadModel(*modelPath)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Print(sample(m, *prompt, *length, *temp, *seed))
+	default:
+		usage()
+	}
+}
+func usage() {
+	fmt.Println(`Argentum - modelo de lenguaje autoregresivo en Go
+
+Entrenar:
+  go run . train -data corpus.txt -model argentum.gob -steps 5000
+
+Generar:
+  go run . generate -model argentum.gob -prompt "Érase una vez " -length 300
+
+El modelo trabaja a nivel de byte y está pensado para aprendizaje, prototipos y
+entornos sin dependencias. Para mejores resultados, usa un corpus de texto amplio.`)
+}
