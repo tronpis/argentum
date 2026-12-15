@@ -18,6 +18,7 @@ const vocabSize = 256
 type Model struct {
 	Hidden     int
 	Tokenizer  Tokenizer
+	RoPE       RotaryEmbedding
 	Embeddings []float64 // token -> vector
 	Wh         []float64 // hidden -> hidden
 	B          []float64
@@ -31,7 +32,7 @@ type gradients struct {
 
 func newModel(hidden int, seed int64) *Model {
 	r := rand.New(rand.NewSource(seed))
-	m := &Model{Hidden: hidden, Tokenizer: NewByteTokenizer(), Embeddings: make([]float64, vocabSize*hidden), Wh: make([]float64, hidden*hidden), B: make([]float64, hidden), Why: make([]float64, hidden*vocabSize), By: make([]float64, vocabSize)}
+	m := &Model{Hidden: hidden, Tokenizer: NewByteTokenizer(), RoPE: NewRotaryEmbedding(10000), Embeddings: make([]float64, vocabSize*hidden), Wh: make([]float64, hidden*hidden), B: make([]float64, hidden), Why: make([]float64, hidden*vocabSize), By: make([]float64, vocabSize)}
 	// Xavier-like initialization keeps the first recurrent steps stable.
 	stdIn := 1.0 / math.Sqrt(float64(hidden))
 	for i := range m.Embeddings {
@@ -80,6 +81,7 @@ func (m *Model) lossAndGradients(input []byte) (float64, *gradients) {
 			}
 			h[step+1][j] = math.Tanh(v)
 		}
+		m.RoPE.Apply(h[step+1], step)
 		logits := make([]float64, vocabSize)
 		maxLogit := math.Inf(-1)
 		for c := 0; c < vocabSize; c++ {
@@ -126,6 +128,7 @@ func (m *Model) lossAndGradients(input []byte) (float64, *gradients) {
 				dh[j] += m.Why[j*vocabSize+c] * dlogits[c]
 			}
 		}
+		m.RoPE.ApplyInverse(dh, step)
 		dpre := make([]float64, m.Hidden)
 		for j := 0; j < m.Hidden; j++ {
 			dpre[j] = dh[j] * (1 - h[step+1][j]*h[step+1][j])
@@ -195,8 +198,8 @@ func sample(m *Model, prompt string, length int, temperature float64, seed int64
 	r := rand.New(rand.NewSource(seed))
 	out := m.Tokenizer.Encode(prompt)
 	state := make([]float64, m.Hidden)
-	for _, token := range out {
-		state = m.step(state, token)
+	for position, token := range out {
+		state = m.step(state, token, position)
 	}
 	for i := 0; i < length; i++ {
 		logits := make([]float64, vocabSize)
@@ -227,12 +230,12 @@ func sample(m *Model, prompt string, length int, temperature float64, seed int64
 			}
 		}
 		out = append(out, byte(next))
-		state = m.step(state, byte(next))
+		state = m.step(state, byte(next), len(out)-1)
 	}
 	return m.Tokenizer.Decode(out)
 }
 
-func (m *Model) step(prev []float64, token byte) []float64 {
+func (m *Model) step(prev []float64, token byte, position int) []float64 {
 	next := make([]float64, m.Hidden)
 	x := int(token)
 	for j := range next {
@@ -242,6 +245,7 @@ func (m *Model) step(prev []float64, token byte) []float64 {
 		}
 		next[j] = math.Tanh(v)
 	}
+	m.RoPE.Apply(next, position)
 	return next
 }
 
@@ -332,6 +336,7 @@ func main() {
 		seq := fs.Int("seq", 64, "longitud de contexto")
 		rate := fs.Float64("lr", 0.05, "tasa de aprendizaje")
 		seed := fs.Int64("seed", 42, "semilla reproducible para modelo y entrenamiento")
+		ropeBase := fs.Float64("rope-base", 10000, "base de frecuencias de Rotary Position Embeddings")
 		fs.Parse(os.Args[2:])
 		if *dataPath == "" {
 			fmt.Fprintln(os.Stderr, "falta -data")
@@ -344,6 +349,7 @@ func main() {
 		tokenizer := NewByteTokenizer()
 		tokens := tokenizer.Encode(string(data))
 		m := newModel(*hidden, *seed)
+		m.RoPE = NewRotaryEmbedding(*ropeBase)
 		cut := len(data) * 9 / 10
 		if cut < 2 {
 			cut = len(data)

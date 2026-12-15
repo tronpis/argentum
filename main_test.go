@@ -32,6 +32,19 @@ func TestEmbeddings(t *testing.T) {
 	}
 }
 
+func TestRotaryEmbeddingInverse(t *testing.T) {
+	rope := NewRotaryEmbedding(10000)
+	original := []float64{1, 2, 3, 4, 5, 6}
+	rotated := append([]float64(nil), original...)
+	rope.Apply(rotated, 37)
+	rope.ApplyInverse(rotated, 37)
+	for i := range original {
+		if diff := rotated[i] - original[i]; diff > 1e-9 || diff < -1e-9 {
+			t.Fatalf("RoPE no es reversible en %d: %v != %v", i, rotated[i], original[i])
+		}
+	}
+}
+
 func TestLossAndGradientsFinite(t *testing.T) {
 	m := newModel(12, 1)
 	loss, g := m.lossAndGradients([]byte("hola mundo hola mundo"))

@@ -19,7 +19,8 @@ go run . train \
   -hidden 128 \
   -steps 5000 \
   -seq 64 \
-  -lr 0.05
+  -lr 0.05 \
+  -rope-base 10000
 
 # Genera texto a partir de un prompt
 go run . generate \
@@ -48,6 +49,7 @@ go build -o argentum .
 - **Tokenización:** `Tokenizer` byte-level explícito (`argentum-byte-v1`), con vocabulario fijo de 256 tokens, round-trip UTF-8 y persistencia junto con el modelo.
 - **Modelo:** RNN `tanh` con matrices de entrada, recurrente y de salida.
 - **Embeddings:** matriz aprendible token→vector; `TextEmbedding` hace mean pooling y permite similitud coseno.
+- **Posición:** `RotaryEmbedding` (RoPE) rota pares de dimensiones según la posición, con aplicación inversa para BPTT.
 - **Objetivo:** entropía cruzada para predecir el byte siguiente.
 - **Optimización:** Adam con clipping por norma global, más estable que SGD simple.
 - **Validación:** reserva automáticamente el 10% final del corpus y muestra `validation loss`.
@@ -59,6 +61,8 @@ El entrenamiento corrige causalmente el objetivo para predecir el token siguient
 El tokenizer trabaja a nivel de byte, una elección robusta para un modelo pequeño: no hay tokens desconocidos y cualquier texto UTF-8 puede reconstruirse exactamente. El comando `tokenize` muestra los IDs, la representación hexadecimal y el texto reconstruido.
 
 Cada fila de `Embeddings` se actualiza durante BPTT. Por eso el comando `embed` permite inspeccionar la representación vectorial que el modelo aprendió para un texto y consultar tokens con mayor similitud coseno.
+
+RoPE se aplica al estado oculto en cada posición durante entrenamiento y generación. La base de frecuencias se puede ajustar con `-rope-base`; `10000` es el valor estándar. RoPE conserva la información relativa del orden mediante rotaciones suaves y evita añadir una tabla de posiciones fija.
 
 ## Desarrollo
 
