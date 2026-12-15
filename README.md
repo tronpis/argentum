@@ -55,6 +55,7 @@ go build -o argentum .
 - **Estabilidad:** RMSNorm Pre-Norm normaliza la entrada de cada subcapa y una conexión residual conserva el flujo `x + subcapa(x)`.
 - **FFN:** `SwiGLU` aplica SiLU sobre una compuerta, mezcla características dentro de cada token y proyecta de vuelta a `Dim`.
 - **Bloque:** `TransformerBlock` encadena atención causal → residual → RMSNorm → SwiGLU → residual.
+- **Stack:** `TransformerStack` permite apilar N bloques y aplica RMSNorm final con un KV Cache por capa.
 - **Objetivo:** entropía cruzada para predecir el byte siguiente.
 - **Optimización:** Adam con clipping por norma global, más estable que SGD simple.
 - **Validación:** reserva automáticamente el 10% final del corpus y muestra `validation loss`.
@@ -74,6 +75,19 @@ El módulo `MaskedSelfAttention` está disponible para la ruta Transformer: con 
 La capa aplica RMSNorm antes de proyectar Q/K/V (Pre-Norm) y devuelve la suma residual de la entrada con la salida de atención. Esto permite apilar subcapas sin perder el camino de gradiente y mantiene estable la escala de activaciones.
 
 `SwiGLU` no mezcla tokens entre sí: recibe un vector por token, expande su dimensión, aplica `SiLU(W_gate x) * (W_up x)` y lo proyecta con `W_down`. `TransformerBlock` aplica esta FFN después de la atención y conserva el KV Cache para la ruta incremental.
+
+Para construir una arquitectura profunda:
+
+```go
+stack, _ := NewTransformerStack(12, AttentionConfig{
+    Dim: 512, Heads: 8, KVHeads: 2, RoPE: NewRotaryEmbedding(10000),
+}, 2048, 42)
+outputs := stack.Forward(sequence)
+cache := stack.NewCache()
+next := stack.Append(cache, tokenEmbedding, position)
+```
+
+Cada capa mantiene su propio cache de claves y valores; la ruta incremental solo calcula el token nuevo en todas las capas y conserva el contexto anterior.
 
 ## Desarrollo
 

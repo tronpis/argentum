@@ -144,6 +144,37 @@ func TestTransformerBlockCache(t *testing.T) {
 	}
 }
 
+func TestTransformerStackCache(t *testing.T) {
+	config := AttentionConfig{Dim: 4, Heads: 2, KVHeads: 1, RoPE: NewRotaryEmbedding(10000)}
+	stack, err := NewTransformerStack(3, config, 12, 21)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sequence := [][]float64{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}
+	full := stack.Forward(sequence)
+	cache := stack.NewCache()
+	incremental := make([][]float64, len(sequence))
+	for i, input := range sequence {
+		incremental[i] = stack.Append(cache, input, i)
+	}
+	if len(cache.Layers) != 3 {
+		t.Fatalf("capas en cache inesperadas: %d", len(cache.Layers))
+	}
+	for position := range full {
+		for i := range full[position] {
+			if diff := full[position][i] - incremental[position][i]; diff > 1e-9 || diff < -1e-9 {
+				t.Fatalf("stack y cache difieren en %d/%d", position, i)
+			}
+		}
+	}
+}
+
+func TestTransformerStackValidation(t *testing.T) {
+	if _, err := NewTransformerStack(0, AttentionConfig{Dim: 4, Heads: 2}, 8, 1); err == nil {
+		t.Fatal("debió rechazar cero capas")
+	}
+}
+
 func TestLossAndGradientsFinite(t *testing.T) {
 	m := newModel(12, 1)
 	loss, g := m.lossAndGradients([]byte("hola mundo hola mundo"))
