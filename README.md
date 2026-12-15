@@ -2,7 +2,7 @@
 
 Argentum es un modelo de lenguaje autoregresivo pequeño, entrenable y ejecutable en Go. Está implementado desde cero usando únicamente la biblioteca estándar: no necesita Python, CUDA ni servicios externos.
 
-El modelo usa una red recurrente `tanh` a nivel de byte y backpropagation through time (BPTT). No pretende competir con un LLM moderno; es una base clara para aprender cómo funcionan el entrenamiento causal, la predicción del siguiente token, el muestreo y la persistencia de pesos.
+El modelo usa una red recurrente `tanh` a nivel de byte y backpropagation through time (BPTT), Adam y evaluación de validación. No pretende competir con un LLM moderno; es una base clara para aprender cómo funcionan el entrenamiento causal, la predicción del siguiente token, el muestreo y la persistencia de pesos.
 
 ## Requisitos
 
@@ -42,10 +42,12 @@ go build -o argentum .
 - **Tokenización:** cada byte UTF-8 es un token, con vocabulario fijo de 256 símbolos.
 - **Modelo:** RNN `tanh` con matrices de entrada, recurrente y de salida.
 - **Objetivo:** entropía cruzada para predecir el byte siguiente.
-- **Optimización:** descenso de gradiente estocástico con clipping de gradientes.
+- **Optimización:** Adam con clipping por norma global, más estable que SGD simple.
+- **Validación:** reserva automáticamente el 10% final del corpus y muestra `validation loss`.
+- **Reproducibilidad:** `-seed` controla la inicialización y el muestreo de ventanas.
 - **Formato:** los pesos se guardan con `encoding/gob`.
 
-El entrenamiento usa ventanas aleatorias del corpus y reinicia el estado oculto en cada ventana. Un corpus pequeño puede memorizarse con pocos pasos; para texto coherente hace falta más datos y más entrenamiento. La temperatura baja hace la salida más determinista, mientras que una temperatura alta aumenta la variedad.
+El entrenamiento corrige causalmente el objetivo para predecir el token siguiente, usa ventanas aleatorias del corpus y reinicia el estado oculto en cada ventana. Un corpus pequeño puede memorizarse con pocos pasos; para texto coherente hace falta más datos y más entrenamiento. La temperatura baja hace la salida más determinista, mientras que una temperatura alta aumenta la variedad.
 
 ## Desarrollo
 

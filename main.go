@@ -100,7 +100,7 @@ func (m *Model) lossAndGradients(input []byte) (float64, *gradients) {
 		for c := range p {
 			p[c] /= sum
 		}
-		target := int(input[step])
+		target := int(input[step+1])
 		loss -= math.Log(math.Max(p[target], 1e-12))
 		probs[step] = p
 	}
@@ -109,7 +109,7 @@ func (m *Model) lossAndGradients(input []byte) (float64, *gradients) {
 	for step := t - 1; step >= 0; step-- {
 		dlogits := make([]float64, vocabSize)
 		copy(dlogits, probs[step])
-		dlogits[int(input[step])]--
+		dlogits[int(input[step+1])]--
 		for c := 0; c < vocabSize; c++ {
 			g.By[c] += dlogits[c]
 		}
@@ -146,18 +146,43 @@ func (m *Model) lossAndGradients(input []byte) (float64, *gradients) {
 	return loss / float64(t), g
 }
 
-func (m *Model) apply(g *gradients, rate float64, clip float64) {
+// adam es el optimizador Adam, con clipping por norma global. El estado vive
+// fuera del modelo para que los archivos gob sigan conteniendo solo los pesos.
+type adam struct {
+	m, v *gradients
+	step int
+}
+
+func newAdam(hidden int) *adam { return &adam{m: newGradients(hidden), v: newGradients(hidden)} }
+
+func (a *adam) apply(m *Model, g *gradients, rate, clip float64) {
 	all := [][]float64{g.Wx, g.Wh, g.B, g.Why, g.By}
 	params := [][]float64{m.Wx, m.Wh, m.B, m.Why, m.By}
+	first := [][]float64{a.m.Wx, a.m.Wh, a.m.B, a.m.Why, a.m.By}
+	second := [][]float64{a.v.Wx, a.v.Wh, a.v.B, a.v.Why, a.v.By}
+	norm := 0.0
+	for _, grad := range all {
+		for _, value := range grad {
+			norm += value * value
+		}
+	}
+	norm = math.Sqrt(norm)
+	scale := 1.0
+	if clip > 0 && norm > clip {
+		scale = clip / norm
+	}
+	a.step++
+	beta1, beta2, eps := 0.9, 0.999, 1e-8
+	bias1 := 1 - math.Pow(beta1, float64(a.step))
+	bias2 := 1 - math.Pow(beta2, float64(a.step))
 	for n, grad := range all {
-		for i, v := range grad {
-			if v > clip {
-				v = clip
-			}
-			if v < -clip {
-				v = -clip
-			}
-			params[n][i] -= rate * v / float64(1)
+		for i, raw := range grad {
+			value := raw * scale
+			first[n][i] = beta1*first[n][i] + (1-beta1)*value
+			second[n][i] = beta2*second[n][i] + (1-beta2)*value*value
+			mh := first[n][i] / bias1
+			vh := second[n][i] / bias2
+			params[n][i] -= rate * mh / (math.Sqrt(vh) + eps)
 		}
 	}
 }
@@ -181,8 +206,8 @@ func sample(m *Model, prompt string, length int, temperature float64, seed int64
 				v += state[j] * m.Why[j*vocabSize+c]
 			}
 			logits[c] = v / temperature
-			if v > max {
-				max = v
+			if logits[c] > max {
+				max = logits[c]
 			}
 		}
 		probs := make([]float64, vocabSize)
@@ -243,18 +268,41 @@ func train(data []byte, m *Model, steps, seq int, rate float64, seed int64) {
 		panic("el corpuso debe tener al menos dos bytes")
 	}
 	r := rand.New(rand.NewSource(seed))
+	optim := newAdam(m.Hidden)
 	avg := 0.0
 	for step := 1; step <= steps; step++ {
 		start := r.Intn(max(1, len(data)-seq))
 		end := min(len(data), start+seq)
 		loss, g := m.lossAndGradients(data[start:end])
-		m.apply(g, rate, 5)
+		optim.apply(m, g, rate, 5)
 		avg = 0.99*avg + 0.01*loss
 		if step == 1 || step%100 == 0 || step == steps {
 			fmt.Printf("step %d/%d  loss %.4f  smooth %.4f\n", step, steps, loss, avg)
 		}
 	}
 }
+
+func evaluate(data []byte, m *Model, seq int) float64 {
+	if len(data) < 2 {
+		return 0
+	}
+	window := min(len(data), max(2, seq))
+	total, count := 0.0, 0
+	for start := 0; start+1 < len(data); start += window {
+		end := min(len(data), start+window)
+		if end-start < 2 {
+			break
+		}
+		loss, _ := m.lossAndGradients(data[start:end])
+		total += loss
+		count++
+	}
+	if count == 0 {
+		return 0
+	}
+	return total / float64(count)
+}
+
 func min(a, b int) int {
 	if a < b {
 		return a
@@ -282,6 +330,7 @@ func main() {
 		steps := fs.Int("steps", 2000, "pasos de entrenamiento")
 		seq := fs.Int("seq", 64, "longitud de contexto")
 		rate := fs.Float64("lr", 0.05, "tasa de aprendizaje")
+		seed := fs.Int64("seed", 42, "semilla reproducible para modelo y entrenamiento")
 		fs.Parse(os.Args[2:])
 		if *dataPath == "" {
 			fmt.Fprintln(os.Stderr, "falta -data")
@@ -291,8 +340,15 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
-		m := newModel(*hidden, time.Now().UnixNano())
-		train(data, m, *steps, *seq, *rate, time.Now().UnixNano())
+		m := newModel(*hidden, *seed)
+		cut := len(data) * 9 / 10
+		if cut < 2 {
+			cut = len(data)
+		}
+		train(data[:cut], m, *steps, *seq, *rate, *seed+1)
+		if cut < len(data) {
+			fmt.Printf("validation loss %.4f\n", evaluate(data[cut:], m, *seq))
+		}
 		if err := saveModel(*modelPath, m); err != nil {
 			panic(err)
 		}
