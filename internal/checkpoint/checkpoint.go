@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/tronpis/argentum/internal/model"
-	"ia-go/internal/tokenizer"
+	"github.com/tronpis/argentum/internal/tokenizer"
 )
 
 const FormatVersion = 1
