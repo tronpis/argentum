@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"ia-go/internal/model"
+	"github.com/tronpis/argentum/internal/model"
 	"ia-go/internal/tokenizer"
 )
 

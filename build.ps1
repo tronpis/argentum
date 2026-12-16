@@ -2,5 +2,5 @@ $ErrorActionPreference = "Stop"
 go test ./...
 go vet ./...
 New-Item -ItemType Directory -Force -Path dist | Out-Null
-go build -trimpath -o dist/iago.exe ./cmd/iago
-Write-Host "IA-GO compilada en dist/iago.exe"
+go build -trimpath -o dist/argentum.exe .
+Write-Host "Argentum / IA-GO compilado en dist/argentum.exe"

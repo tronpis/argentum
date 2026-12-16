@@ -1,8 +1,8 @@
-# Argentum
+# Argentum / IA-GO
 
-Argentum es un modelo de lenguaje autoregresivo pequeño, entrenable y ejecutable en Go. Está implementado desde cero usando únicamente la biblioteca estándar: no necesita Python, CUDA ni servicios externos.
+Argentum e IA-GO ahora forman **un único proyecto**: un modelo de lenguaje autoregresivo y un runtime de agente, escritos desde cero en Go y usando únicamente la biblioteca estándar. No necesita Python, CUDA, Ollama, llama.cpp ni servicios externos.
 
-El modelo usa una red recurrente `tanh` a nivel de byte y backpropagation through time (BPTT), Adam y evaluación de validación. No pretende competir con un LLM moderno; es una base clara para aprender cómo funcionan el entrenamiento causal, la predicción del siguiente token, el muestreo y la persistencia de pesos.
+El cerebro principal incluye una RNN `tanh` por bytes y un Transformer decoder-only con atención causal, GQA, RoPE, RMSNorm, SwiGLU, KV cache y retropropagación completa. IA-GO aporta el runtime de agente, la calculadora con permisos, un MLP experimental, primitivas tensoriales, tokenizer de palabras y checkpoint de esa ruta experimental. El chat integrado utiliza el Transformer entrenado, no pesos preentrenados.
 
 ## Requisitos
 
@@ -43,6 +43,26 @@ go build -o argentum .
 ./argentum train -data corpus.txt -model argentum.gob
 ./argentum generate -model argentum.gob -prompt "Hola "
 ```
+
+## Agente IA-GO integrado
+
+El runtime de agente vive en `internal/agent` y recibe el `TransformerLM` como cerebro. Las llamadas a herramientas se realizan mediante comandos explícitos; el modelo no puede ejecutar herramientas simplemente generando texto. Las herramientas con efectos secundarios pueden exigir aprobación mediante `RequiresApproval` y `Approve`.
+
+Para probar el agente, entrená primero un Transformer desde cero y después abrí el chat:
+
+```bash
+go run . train-transformer \\
+  -data data/es_demo.txt \\
+  -model transformer.gob \\
+  -dim 32 -heads 4 -kv-heads 2 -layers 1 \\
+  -intermediate 64 -steps 100 -seq 32 -lr 0.001 -seed 42
+
+go run . chat -model transformer.gob
+```
+
+Dentro del chat podés usar `/calcular (12 + 8) * 3` o `/salir`. El corpus de demostración sirve para verificar el circuito, no para obtener respuestas de calidad. Para mejorar la conversación hacen falta datos autorizados, variados y mucho más entrenamiento.
+
+La implementación MLP de IA-GO se conserva como experimento separado en `internal/model`; no reemplaza al Transformer principal. Las primitivas tensoriales están en `internal/tensor` y podrán reutilizarse al ampliar el motor.
 
 ## Diseño
 

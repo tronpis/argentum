@@ -384,6 +384,8 @@ func main() {
 		for _, item := range m.nearestTokens(*text, *nearest) {
 			fmt.Printf("token=%d score=%.6f\n", item.Token, item.Score)
 		}
+	case "chat":
+		runAgentChat(os.Args[2:])
 	case "train-transformer":
 		fs := flag.NewFlagSet("train-transformer", flag.ExitOnError)
 		dataPath := fs.String("data", "", "archivo de texto para entrenar")
@@ -467,6 +469,9 @@ Tokenizar:
 
 Embeddings:
   go run . embed -model argentum.gob -text "Hola mundo" -nearest 5
+
+Conversar con el agente IA-GO:
+  go run . chat -model transformer.gob
 
 Entrenar Transformer:
   go run . train-transformer -data corpus.txt -model transformer.gob -steps 1000

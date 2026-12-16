@@ -1,0 +1,5 @@
+# Checkpoints and generated local binaries
+*.gob
+/dist/
+/*.exe
+*.test
