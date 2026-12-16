@@ -386,6 +386,8 @@ func main() {
 		}
 	case "chat":
 		runAgentChat(os.Args[2:])
+	case "agent":
+		runAgentCLI(os.Args[2:])
 	case "train-transformer":
 		fs := flag.NewFlagSet("train-transformer", flag.ExitOnError)
 		dataPath := fs.String("data", "", "archivo de texto para entrenar")
@@ -475,6 +477,9 @@ Embeddings:
 
 Conversar con el agente IA-GO:
   go run . chat -model transformer.gob
+
+Modo experimental de agente con herramientas:
+  go run . agent -model transformer.gob -prompt "¿Cuánto es (12 + 8) * 3?"
 
 Entrenar Transformer:
   go run . train-transformer -data corpus.txt -model transformer.gob -steps 1000

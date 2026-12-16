@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"math"
 	"math/rand"
 )
@@ -66,26 +68,79 @@ func (m *TransformerLM) nextLogits(cache *TransformerCache,token,position int) [
 	return m.logits(m.Stack.Append(cache,m.embedding(token,position),position))
 }
 
-func (m *TransformerLM) Generate(prompt string,length int,temperature float64,seed int64) string {
-	if temperature<=0 { temperature=1 }
-	tokens:=m.Tokenizer.Encode(prompt)
-	cache:=m.Stack.NewCache()
-	logits:=make([]float64,m.VocabSize)
-	for position,token:=range tokens { logits=m.nextLogits(cache,token,position) }
-	if len(tokens)==0 { logits=m.nextLogits(cache,0,0) }
-	r:=rand.New(rand.NewSource(seed))
-	for i:=0;i<length;i++ {
-		maxLogit:=math.Inf(-1)
-		scaled:=make([]float64,len(logits))
-		for token:=range logits { scaled[token]=logits[token]/temperature; if scaled[token]>maxLogit { maxLogit=scaled[token] } }
-		probabilities:=make([]float64,m.VocabSize)
-		sum:=0.0
-		for token:=range probabilities { probabilities[token]=math.Exp(scaled[token]-maxLogit); sum+=probabilities[token] }
-		choice:=r.Float64()*sum
-		next:=0
-		for token,p:=range probabilities { choice-=p; if choice<=0 { next=token; break } }
-		tokens=append(tokens,next)
-		logits=m.nextLogits(cache,next,len(tokens)-1)
+// Generate mantiene la API síncrona y delega en la versión cancelable.
+func (m *TransformerLM) Generate(prompt string, length int, temperature float64, seed int64) string {
+	generated, _ := m.GenerateContext(context.Background(), prompt, length, temperature, seed)
+	return generated
+}
+
+// GenerateContext permite detener la generación entre tokens y durante el
+// procesamiento del prompt. Devuelve prompt + continuación, igual que Generate.
+func (m *TransformerLM) GenerateContext(ctx context.Context, prompt string, length int, temperature float64, seed int64) (string, error) {
+	if ctx == nil {
+		return "", errors.New("el contexto es obligatorio")
 	}
-	return m.Tokenizer.Decode(tokens)
+	if m == nil || m.Tokenizer == nil || m.Stack == nil {
+		return "", errors.New("el Transformer no está inicializado")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if length < 0 {
+		length = 0
+	}
+	if temperature <= 0 || math.IsNaN(temperature) || math.IsInf(temperature, 0) {
+		temperature = 1
+	}
+
+	tokens := m.Tokenizer.Encode(prompt)
+	cache := m.Stack.NewCache()
+	logits := make([]float64, m.VocabSize)
+	for position, token := range tokens {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		logits = m.nextLogits(cache, token, position)
+	}
+	if len(tokens) == 0 {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		logits = m.nextLogits(cache, 0, 0)
+	}
+	r := rand.New(rand.NewSource(seed))
+	for i := 0; i < length; i++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		maxLogit := math.Inf(-1)
+		scaled := make([]float64, len(logits))
+		for token := range logits {
+			scaled[token] = logits[token] / temperature
+			if scaled[token] > maxLogit {
+				maxLogit = scaled[token]
+			}
+		}
+		probabilities := make([]float64, m.VocabSize)
+		sum := 0.0
+		for token := range probabilities {
+			probabilities[token] = math.Exp(scaled[token] - maxLogit)
+			sum += probabilities[token]
+		}
+		choice := r.Float64() * sum
+		next := 0
+		for token, probability := range probabilities {
+			choice -= probability
+			if choice <= 0 {
+				next = token
+				break
+			}
+		}
+		tokens = append(tokens, next)
+		logits = m.nextLogits(cache, next, len(tokens)-1)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return m.Tokenizer.Decode(tokens), nil
 }
