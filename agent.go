@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,20 +73,12 @@ func (r *ToolRegistry) List() []AgentTool {
 	for name := range r.tools {
 		names = append(names, name)
 	}
-	sortStrings(names)
+	sort.Strings(names)
 	result := make([]AgentTool, 0, len(names))
 	for _, name := range names {
 		result = append(result, r.tools[name])
 	}
 	return result
-}
-
-func sortStrings(values []string) {
-	for i := 1; i < len(values); i++ {
-		for j := i; j > 0 && values[j] < values[j-1]; j-- {
-			values[j], values[j-1] = values[j-1], values[j]
-		}
-	}
 }
 
 // AgentPlanner traduce un prompt en una respuesta o una directiva de herramienta.
@@ -184,7 +177,8 @@ func parseToolDirective(output string) (toolDirective, bool, error) {
 const (
 	maxPlannerOutputBytes = 8192
 	maxToolArgumentsBytes = 4096
-	maxToolResultBytes    = 4096
+	maxToolResultBytes    = 1024
+	maxAgentPromptBytes   = 16 * 1024
 )
 
 // Run ejecuta un turno con límites independientes para llamadas reales,
@@ -228,6 +222,10 @@ func (a *Agent) Run(ctx context.Context, userInput string) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
+		if len(prompt) > maxAgentPromptBytes {
+			message := "El contexto de este turno alcanzó el límite de tamaño. No voy a seguir agregando contenido."
+			return truncateText(message, maxOutput), nil
+		}
 		plannerTurns++
 		if plannerTurns > maxPlannerTurns {
 			return "No pude completar el turno dentro del límite de intentos del planificador.", nil
@@ -258,7 +256,8 @@ func (a *Agent) Run(ctx context.Context, userInput string) (string, error) {
 			continue
 		}
 		if executedCalls >= maxSteps {
-			return "Alcancé el límite de llamadas ejecutadas a herramientas de este turno. No ejecuté más acciones.", nil
+			message := "Alcancé el límite de llamadas ejecutadas a herramientas de este turno. No ejecuté más acciones."
+			return truncateText(message, maxOutput), nil
 		}
 		if tool.RequiresApproval() && (a.Approval == nil || !a.Approval(ctx, tool, directive.Arguments)) {
 			prompt += "\nResultado de herramienta: acción denegada porque no recibió aprobación explícita. No intentes repetirla; explicáselo al usuario.\nAsistente:"
@@ -436,7 +435,10 @@ func (p *arithmeticParser) parseFactor(depth int) (float64, error) {
 	case '-':
 		p.position++
 		value, err := p.parseFactor(depth + 1)
-		return -value, err
+		if err != nil {
+			return 0, err
+		}
+		return -value, nil
 	case '(':
 		p.position++
 		value, err := p.parseExpression(depth + 1)

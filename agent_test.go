@@ -27,13 +27,17 @@ func (p *scriptedPlanner) Generate(_ context.Context, prompt string) (string, er
 
 type approvalTestTool struct{ executed bool }
 
-type recordingTestTool struct{ executed bool }
+type recordingTestTool struct {
+	executed bool
+	output   string
+}
 
 func (t *recordingTestTool) Name() string { return "record" }
 func (t *recordingTestTool) Description() string { return "herramienta de prueba" }
 func (t *recordingTestTool) RequiresApproval() bool { return false }
 func (t *recordingTestTool) Execute(context.Context, json.RawMessage) (string, error) {
 	t.executed = true
+	if t.output != "" { return t.output, nil }
 	return "registrado", nil
 }
 
@@ -236,5 +240,45 @@ func TestTransformerPlannerStripsPromptAndHonorsCancellation(t *testing.T) {
 	cancelCtx := &cancelAfterContext{cancelAt: 2}
 	if _, err := model.GenerateContext(cancelCtx, "hello", 4, 0.8, 1); err != context.Canceled {
 		t.Fatalf("se esperaba cancelación durante el procesamiento del prompt, se obtuvo %v", err)
+	}
+}
+
+
+func TestAgentBoundsAccumulatedPromptAndToolResult(t *testing.T) {
+	directive := `IA-GO-TOOL {"tool":"record","arguments":{}}`
+	responses := make([]string, 40)
+	for i := range responses { responses[i] = directive }
+	planner := &scriptedPlanner{responses: responses}
+	registry := NewToolRegistry()
+	tool := &recordingTestTool{output: strings.Repeat("r", maxToolResultBytes*4)}
+	if err := registry.Register(tool); err != nil { t.Fatal(err) }
+	agent := NewAgent(planner, registry)
+	agent.MaxSteps = 16
+	answer, err := agent.Run(context.Background(), "llenar el contexto")
+	if err != nil { t.Fatal(err) }
+	if !strings.Contains(answer, "límite de tamaño") {
+		t.Fatalf("respuesta inesperada al alcanzar el límite: %q", answer)
+	}
+	if planner.index >= len(responses) { t.Fatal("el planificador no se detuvo al llegar al límite de contexto") }
+	for i, prompt := range planner.prompts {
+		if len(prompt) > maxAgentPromptBytes {
+			t.Fatalf("el prompt %d excedió el límite: %d > %d", i, len(prompt), maxAgentPromptBytes)
+		}
+	}
+	if !tool.executed { t.Fatal("la herramienta de prueba no llegó a ejecutarse") }
+}
+
+func TestAgentBoundsStepLimitMessage(t *testing.T) {
+	directive := `IA-GO-TOOL {"tool":"calculator","arguments":{"expression":"1 + 1"}}`
+	planner := &scriptedPlanner{responses: []string{directive, directive}}
+	registry := NewToolRegistry()
+	if err := registry.Register(CalculatorTool{}); err != nil { t.Fatal(err) }
+	agent := NewAgent(planner, registry)
+	agent.MaxSteps = 1
+	agent.MaxOutput = 10
+	answer, err := agent.Run(context.Background(), "repetir")
+	if err != nil { t.Fatal(err) }
+	if len(answer) > agent.MaxOutput {
+		t.Fatalf("mensaje de límite excedió MaxOutput: %d > %d", len(answer), agent.MaxOutput)
 	}
 }
