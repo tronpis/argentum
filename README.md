@@ -114,6 +114,18 @@ go run . generate-transformer \
 
 La ruta `train-transformer` usa teacher forcing, autodiferenciación reversa y Adam para actualizar embeddings atados, proyecciones Q/K/V/O, RoPE, RMSNorm, conexiones residuales y las tres matrices de SwiGLU en todas las capas del stack.
 
+## Agente IA-GO
+
+El repositorio incluye un runtime experimental de agente conectado al Transformer propio. El agente trabaja en español, usa un registro explícito de herramientas y valida las llamadas estructuradas antes de ejecutarlas. La calculadora integrada no ejecuta código; las herramientas con efectos externos requieren aprobación explícita.
+
+Para ejecutar el agente después de entrenar un Transformer:
+
+```bash
+go run . agent -model transformer.gob -prompt "¿Cuánto es (12 + 8) * 3?"
+```
+
+La integración y sus limitaciones están documentadas en [docs/IA-GO.md](docs/IA-GO.md). El entrenamiento actual es de predicción del siguiente byte; todavía no es un modelo ajustado para seguir instrucciones, por lo que la planificación autónoma necesita datos de demostración y evaluación adicionales.
+
 ## Desarrollo
 
 ```bash
