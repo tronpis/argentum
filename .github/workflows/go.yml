@@ -1,8 +1,8 @@
-name: Go checks
+name: Go tests
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 permissions:
@@ -13,15 +13,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Set up Go
-        uses: actions/setup-go@v5
+        # actions/setup-go v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache: true
-      - name: Test
+      - name: Run tests
         run: go test ./...
-      - name: Vet
+      - name: Static analysis
         run: go vet ./...
-      - name: Build
-        run: go build -trimpath -o dist/argentum .

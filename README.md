@@ -62,6 +62,16 @@ go run . chat -model transformer.gob
 
 Dentro del chat podés usar `/calcular (12 + 8) * 3` o `/salir`. El corpus de demostración sirve para verificar el circuito, no para obtener respuestas de calidad. Para mejorar la conversación hacen falta datos autorizados, variados y mucho más entrenamiento.
 
+### Modo experimental de agente con herramientas generadas
+
+También está disponible el comando experimental `agent`, que permite al Transformer proponer una directiva JSON para una herramienta registrada. La integración actual incluye solamente una calculadora aritmética, con límites de entrada, salida, argumentos y cantidad de llamadas. Las herramientas con efectos externos quedan denegadas por defecto y requieren aprobación explícita.
+
+```bash
+go run . agent -model transformer.gob -prompt "¿Cuánto es (12 + 8) * 3?"
+```
+
+Este modo no convierte al modelo en un agente general fiable: el Transformer se entrena actualmente para predecir el siguiente token, no para seguir instrucciones. La capa de ejecución valida las directivas y limita recursos, pero la calidad de las decisiones depende del entrenamiento del modelo. El modo `chat` con comandos explícitos sigue disponible y separado.
+
 La implementación MLP de IA-GO se conserva como experimento separado en `internal/model`; no reemplaza al Transformer principal. Las primitivas tensoriales están en `internal/tensor` y podrán reutilizarse al ampliar el motor.
 
 ## Diseño
