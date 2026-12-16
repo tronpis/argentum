@@ -230,10 +230,10 @@ func TestFullBackwardGradientQ(t *testing.T) {
 	original := *parameter
 	epsilon := 1e-5
 	*parameter = original + epsilon
-	plusGraph, plusLoss := lm.fullLoss(data)
+	plusGraph, plusLoss := lm.fullLoss(lm.Tokenizer.Encode(string(data)))
 	_ = plusGraph
 	*parameter = original - epsilon
-	minusGraph, minusLoss := lm.fullLoss(data)
+	minusGraph, minusLoss := lm.fullLoss(lm.Tokenizer.Encode(string(data)))
 	_ = minusGraph
 	*parameter = original
 	numeric := (plusLoss.value - minusLoss.value) / (2 * epsilon)

@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"ia-go/internal/model"
-	"ia-go/internal/tokenizer"
+	"github.com/tronpis/argentum/internal/model"
+	"github.com/tronpis/argentum/internal/tokenizer"
 )
 
 func TestSaveLoadRoundTrip(t *testing.T) {
