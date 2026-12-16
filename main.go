@@ -399,6 +399,7 @@ func main() {
 		seq := fs.Int("seq", 64, "longitud de contexto")
 		rate := fs.Float64("lr", 0.001, "tasa de aprendizaje")
 		seed := fs.Int64("seed", 42, "semilla reproducible")
+		bpeVocab := fs.Int("bpe-vocab", 512, "tamaño objetivo del vocabulario BPE (mínimo 256)")
 		fs.Parse(os.Args[2:])
 		if *dataPath == "" {
 			fmt.Fprintln(os.Stderr, "falta -data")
@@ -408,14 +409,16 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
-		config := AttentionConfig{Dim: *dim, Heads: *heads, KVHeads: *kvHeads, RoPE: NewRotaryEmbedding(10000)}
-		lm, err := NewTransformerLM(config, *layers, *intermediate, *seed)
-		if err != nil {
-			panic(err)
-		}
 		cut := len(data) * 9 / 10
 		if cut < 2 {
 			cut = len(data)
+		}
+		tokenizer := TrainBPETokenizer(string(data[:cut]), *bpeVocab)
+		fmt.Println("tokenizador:", tokenizer)
+		config := AttentionConfig{Dim: *dim, Heads: *heads, KVHeads: *kvHeads, RoPE: NewRotaryEmbedding(10000)}
+		lm, err := NewTransformerLMWithTokenizer(config, *layers, *intermediate, *seed, tokenizer)
+		if err != nil {
+			panic(err)
 		}
 		lm.TrainFull(data[:cut], *steps, *seq, *rate, *seed+1)
 		if cut < len(data) {

@@ -8,44 +8,30 @@ import (
 	"os"
 )
 
-func (m *TransformerLM) lossAndEmbeddingGradients(tokens []byte) (float64, []float64) {
-	if len(tokens) < 2 {
-		return 0, make([]float64, len(m.Embeddings))
-	}
-	states := m.Forward(tokens[:len(tokens)-1])
-	grad := make([]float64, len(m.Embeddings))
-	loss := 0.0
-	for position, state := range states {
-		logits := m.logits(state)
-		maxLogit := math.Inf(-1)
-		for _, value := range logits {
-			if value > maxLogit {
-				maxLogit = value
-			}
-		}
-		probabilities := make([]float64, m.VocabSize)
-		sum := 0.0
-		for token, value := range logits {
-			probabilities[token] = math.Exp(value - maxLogit)
-			sum += probabilities[token]
-		}
-		for token := range probabilities {
-			probabilities[token] /= sum
-		}
-		target := int(tokens[position+1])
-		loss -= math.Log(math.Max(probabilities[target], 1e-12))
+func (m *TransformerLM) lossAndEmbeddingGradients(data []byte) (float64, []float64) {
+	tokens:=m.Tokenizer.Encode(string(data))
+	if len(tokens)<2 { return 0,make([]float64,len(m.Embeddings)) }
+	states:=m.Forward(tokens[:len(tokens)-1])
+	grad:=make([]float64,len(m.Embeddings))
+	loss:=0.0
+	for position,state:=range states {
+		logits:=m.logits(state)
+		maxLogit:=math.Inf(-1)
+		for _,value:=range logits { if value>maxLogit { maxLogit=value } }
+		probabilities:=make([]float64,m.VocabSize)
+		sum:=0.0
+		for token,value:=range logits { probabilities[token]=math.Exp(value-maxLogit); sum+=probabilities[token] }
+		for token:=range probabilities { probabilities[token]/=sum }
+		target:=tokens[position+1]
+		loss-=math.Log(math.Max(probabilities[target],1e-12))
 		probabilities[target]--
-		for token, probability := range probabilities {
-			for dimension, value := range state {
-				grad[token*m.Dim+dimension] += probability * value
-			}
+		for token,probability:=range probabilities {
+			for dimension,value:=range state { grad[token*m.Dim+dimension]+=probability*value }
 		}
 	}
-	count := float64(len(states))
-	for i := range grad {
-		grad[i] /= count
-	}
-	return loss / count, grad
+	count:=float64(len(states))
+	for i:=range grad { grad[i]/=count }
+	return loss/count,grad
 }
 
 func clipAndAdam(parameter, first, second, gradient []float64, step int, rate, clip float64) {

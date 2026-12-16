@@ -223,7 +223,7 @@ func TestFullBackwardGradientQ(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := []byte("abc")
-	graph, loss := lm.fullLoss(data)
+	graph, loss := lm.fullLoss(lm.Tokenizer.Encode(string(data)))
 	graph.backward(loss)
 	parameter := &lm.Stack.Blocks[0].Attention.WQ[0]
 	analytic := graph.params[parameter].grad

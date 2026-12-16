@@ -145,3 +145,8 @@ go vet ./...
 ## Licencia
 
 Consulta [LICENSE](LICENSE).
+
+
+## Motor Transformer y tokenización
+
+Ver [docs/transformer-go.md](docs/transformer-go.md) para los detalles de atención causal, embeddings posicionales, RMSNorm, SwiGLU, backpropagation completa, AdamW y BPE propio.

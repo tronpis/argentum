@@ -163,12 +163,12 @@ func adLinearParams(g *adGraph, values []float64) []*adValue {
 	return result
 }
 
-func (m *TransformerLM) fullForward(g *adGraph, tokens []byte) [][]*adValue {
+func (m *TransformerLM) fullForward(g *adGraph, tokens []int) [][]*adValue {
 	states := make([][]*adValue, len(tokens))
 	for i, token := range tokens {
 		vector := make([]*adValue, m.Dim)
 		for d := 0; d < m.Dim; d++ {
-			vector[d] = g.parameter(&m.Embeddings[int(token)*m.Dim+d])
+			vector[d] = g.add(g.parameter(&m.Embeddings[token*m.Dim+d]), g.constant(positionalValue(i,d,m.Dim)))
 		}
 		states[i] = vector
 	}
@@ -254,7 +254,7 @@ func (m *TransformerLM) fullForward(g *adGraph, tokens []byte) [][]*adValue {
 	return outputs
 }
 
-func (m *TransformerLM) fullLoss(tokens []byte) (*adGraph, *adValue) {
+func (m *TransformerLM) fullLoss(tokens []int) (*adGraph, *adValue) {
 	g := newADGraph()
 	states := m.fullForward(g, tokens[:len(tokens)-1])
 	loss := g.constant(0)
@@ -280,34 +280,38 @@ func (m *TransformerLM) fullLoss(tokens []byte) (*adGraph, *adValue) {
 
 // TrainFull ejecuta backward sobre cada parámetro del stack: embeddings, Q/K/V/O,
 // RMSNorm, residuales, RoPE y las tres proyecciones de SwiGLU.
+// TrainFull applies complete reverse-mode gradients and AdamW to every
+// Transformer parameter. Weight decay is decoupled from the gradient update.
 func (m *TransformerLM) TrainFull(data []byte, steps, sequenceLength int, rate float64, seed int64) {
-	if len(data) < 2 {
-		panic("el corpus debe tener al menos dos tokens")
-	}
-	random := rand.New(rand.NewSource(seed))
-	moments := make(map[*float64][2]float64)
-	for step := 1; step <= steps; step++ {
-		window := min(len(data), max(2, sequenceLength+1))
-		start := random.Intn(max(1, len(data)-window+1))
-		tokens := data[start:min(len(data), start+window)]
-		graph, loss := m.fullLoss(tokens)
+	tokens:=m.Tokenizer.Encode(string(data))
+	if len(tokens)<2 { panic("el corpus debe tener al menos dos tokens BPE") }
+	random:=rand.New(rand.NewSource(seed))
+	first:=make(map[*float64]float64)
+	second:=make(map[*float64]float64)
+	const beta1,beta2,epsilon,weightDecay=0.9,0.999,1e-8,0.01
+	for step:=1;step<=steps;step++ {
+		window:=min(len(tokens),max(2,sequenceLength+1))
+		start:=random.Intn(max(1,len(tokens)-window+1))
+		batch:=tokens[start:min(len(tokens),start+window)]
+		graph,loss:=m.fullLoss(batch)
 		graph.backward(loss)
-		for pointer, node := range graph.params {
-			moment := moments[pointer]
-			value := node.grad
-			norm := math.Abs(value)
-			if norm > 1 {
-				value /= norm
-			}
-			moment[0] = 0.9*moment[0] + 0.1*value
-			moment[1] = 0.999*moment[1] + 0.001*value*value
-			moments[pointer] = moment
-			pointerValue := *pointer
-			_ = pointerValue
-			*pointer -= rate * moment[0] / (math.Sqrt(moment[1]) + 1e-8)
+		globalNorm:=0.0
+		for _,node:=range graph.params { globalNorm+=node.grad*node.grad }
+		globalNorm=math.Sqrt(globalNorm)
+		clipScale:=1.0
+		if globalNorm>1 { clipScale=1/globalNorm }
+		bias1:=1-math.Pow(beta1,float64(step))
+		bias2:=1-math.Pow(beta2,float64(step))
+		for pointer,node:=range graph.params {
+			gradient:=node.grad*clipScale
+			first[pointer]=beta1*first[pointer]+(1-beta1)*gradient
+			second[pointer]=beta2*second[pointer]+(1-beta2)*gradient*gradient
+			mhat:=first[pointer]/bias1
+			vhat:=second[pointer]/bias2
+			// Decoupled decay: it is not accumulated in Adam's moments.
+			*pointer *= 1-rate*weightDecay
+			*pointer -= rate*mhat/(math.Sqrt(vhat)+epsilon)
 		}
-		if step == 1 || step%100 == 0 || step == steps {
-			fmt.Printf("full step %d/%d loss %.4f\n", step, steps, loss.value)
-		}
+		if step==1 || step%100==0 || step==steps { fmt.Printf("AdamW step %d/%d loss %.4f grad_norm %.4f\n",step,steps,loss.value,globalNorm) }
 	}
 }
