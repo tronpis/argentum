@@ -41,6 +41,9 @@ func (r *ToolRegistry) Register(tool AgentTool) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.tools == nil {
+		r.tools = make(map[string]AgentTool)
+	}
 	if _, exists := r.tools[tool.Name()]; exists {
 		return fmt.Errorf("la herramienta %q ya está registrada", tool.Name())
 	}
@@ -101,6 +104,9 @@ type TransformerPlanner struct {
 func (p *TransformerPlanner) Generate(ctx context.Context, prompt string) (string, error) {
 	if p == nil || p.Model == nil {
 		return "", errors.New("el modelo Transformer no está cargado")
+	}
+	if ctx == nil {
+		return "", errors.New("el contexto es obligatorio")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -276,6 +282,9 @@ func (CalculatorTool) Description() string    { return "Resuelve expresiones ari
 func (CalculatorTool) RequiresApproval() bool { return false }
 
 func (CalculatorTool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
+	if ctx == nil {
+		return "", errors.New("el contexto es obligatorio")
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
