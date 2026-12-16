@@ -449,6 +449,8 @@ func main() {
 			panic(err)
 		}
 		fmt.Print(sample(m, *prompt, *length, *temp, *seed))
+	case "agent":
+		runAgentCLI(os.Args[2:])
 	default:
 		usage()
 	}
@@ -467,6 +469,9 @@ Tokenizar:
 
 Embeddings:
   go run . embed -model argentum.gob -text "Hola mundo" -nearest 5
+
+Agente IA-GO:
+  go run . agent -model transformer.gob -prompt "¿Cuánto es (12 + 8) * 3?"
 
 Entrenar Transformer:
   go run . train-transformer -data corpus.txt -model transformer.gob -steps 1000
