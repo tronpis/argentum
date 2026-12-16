@@ -9,29 +9,44 @@ import (
 )
 
 func (m *TransformerLM) lossAndEmbeddingGradients(data []byte) (float64, []float64) {
-	tokens:=m.Tokenizer.Encode(string(data))
-	if len(tokens)<2 { return 0,make([]float64,len(m.Embeddings)) }
-	states:=m.Forward(tokens[:len(tokens)-1])
-	grad:=make([]float64,len(m.Embeddings))
-	loss:=0.0
-	for position,state:=range states {
-		logits:=m.logits(state)
-		maxLogit:=math.Inf(-1)
-		for _,value:=range logits { if value>maxLogit { maxLogit=value } }
-		probabilities:=make([]float64,m.VocabSize)
-		sum:=0.0
-		for token,value:=range logits { probabilities[token]=math.Exp(value-maxLogit); sum+=probabilities[token] }
-		for token:=range probabilities { probabilities[token]/=sum }
-		target:=tokens[position+1]
-		loss-=math.Log(math.Max(probabilities[target],1e-12))
+	tokens := m.Tokenizer.Encode(string(data))
+	if len(tokens) < 2 {
+		return 0, make([]float64, len(m.Embeddings))
+	}
+	states := m.Forward(tokens[:len(tokens)-1])
+	grad := make([]float64, len(m.Embeddings))
+	loss := 0.0
+	for position, state := range states {
+		logits := m.logits(state)
+		maxLogit := math.Inf(-1)
+		for _, value := range logits {
+			if value > maxLogit {
+				maxLogit = value
+			}
+		}
+		probabilities := make([]float64, m.VocabSize)
+		sum := 0.0
+		for token, value := range logits {
+			probabilities[token] = math.Exp(value - maxLogit)
+			sum += probabilities[token]
+		}
+		for token := range probabilities {
+			probabilities[token] /= sum
+		}
+		target := tokens[position+1]
+		loss -= math.Log(math.Max(probabilities[target], 1e-12))
 		probabilities[target]--
-		for token,probability:=range probabilities {
-			for dimension,value:=range state { grad[token*m.Dim+dimension]+=probability*value }
+		for token, probability := range probabilities {
+			for dimension, value := range state {
+				grad[token*m.Dim+dimension] += probability * value
+			}
 		}
 	}
-	count:=float64(len(states))
-	for i:=range grad { grad[i]/=count }
-	return loss/count,grad
+	count := float64(len(states))
+	for i := range grad {
+		grad[i] /= count
+	}
+	return loss / count, grad
 }
 
 func clipAndAdam(parameter, first, second, gradient []float64, step int, rate, clip float64) {
@@ -101,13 +116,20 @@ func (m *TransformerLM) Evaluate(data []byte, sequenceLength int) float64 {
 }
 
 func SaveTransformerLM(path string, model *TransformerLM) error {
+	if err := model.Validate(); err != nil {
+		return fmt.Errorf("no se puede guardar un Transformer inválido: %w", err)
+	}
 	file, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	return gob.NewEncoder(file).Encode(model)
+	if err := gob.NewEncoder(file).Encode(model); err != nil {
+		return fmt.Errorf("no se pudo codificar el checkpoint: %w", err)
+	}
+	return nil
 }
+
 func LoadTransformerLM(path string) (*TransformerLM, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -115,6 +137,11 @@ func LoadTransformerLM(path string) (*TransformerLM, error) {
 	}
 	defer file.Close()
 	var model TransformerLM
-	err = gob.NewDecoder(file).Decode(&model)
-	return &model, err
+	if err := gob.NewDecoder(file).Decode(&model); err != nil {
+		return nil, fmt.Errorf("checkpoint Transformer inválido: %w", err)
+	}
+	if err := model.Validate(); err != nil {
+		return nil, fmt.Errorf("checkpoint Transformer inconsistente: %w", err)
+	}
+	return &model, nil
 }
