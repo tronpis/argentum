@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand"
 )
@@ -142,25 +143,34 @@ func (m *TransformerLM) GenerateContext(ctx context.Context, prompt string, leng
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
+		// Softmax estable: primero se resta el máximo y recién después se
+		// divide por temperatura, evitando overflow con temperaturas muy bajas.
 		maxLogit := math.Inf(-1)
-		scaled := make([]float64, len(logits))
-		for token := range logits {
-			scaled[token] = logits[token] / temperature
-			if scaled[token] > maxLogit {
-				maxLogit = scaled[token]
+		for token, value := range logits {
+			if math.IsNaN(value) || math.IsInf(value, 0) {
+				return "", fmt.Errorf("logit no finito para el token %d", token)
+			}
+			if value > maxLogit {
+				maxLogit = value
 			}
 		}
-		probabilities := make([]float64, m.VocabSize)
+		if math.IsInf(maxLogit, 0) {
+			return "", errors.New("el modelo no produjo logits utilizables")
+		}
+		weights := make([]float64, len(logits))
 		sum := 0.0
-		for token := range probabilities {
-			probabilities[token] = math.Exp(scaled[token] - maxLogit)
-			sum += probabilities[token]
+		for token, value := range logits {
+			weights[token] = math.Exp((value - maxLogit) / temperature)
+			sum += weights[token]
+		}
+		if sum <= 0 || math.IsNaN(sum) || math.IsInf(sum, 0) {
+			return "", errors.New("no se pudo normalizar la distribución de generación")
 		}
 		choice := r.Float64() * sum
-		next := 0
-		for token, probability := range probabilities {
-			choice -= probability
-			if choice <= 0 {
+		next := len(weights) - 1
+		for token, weight := range weights {
+			choice -= weight
+			if choice < 0 {
 				next = token
 				break
 			}
