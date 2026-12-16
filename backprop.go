@@ -267,13 +267,16 @@ func (m *TransformerLM) fullLoss(tokens []int) (*adGraph, *adValue) {
 				logits[token] = g.add(logits[token], g.mul(state[d], g.parameter(&m.Embeddings[token*m.Dim+d])))
 			}
 		}
+		maxLogit := math.Inf(-1)
+		for _,logit:=range logits { if logit.value>maxLogit { maxLogit=logit.value } }
 		exponentials := make([]*adValue, m.VocabSize)
 		denominator := g.constant(0)
 		for token, logit := range logits {
-			exponentials[token] = g.exp(logit)
+			exponentials[token] = g.exp(g.sub(logit,g.constant(maxLogit)))
 			denominator = g.add(denominator, exponentials[token])
 		}
-		loss = g.add(loss, g.sub(g.log(denominator), logits[target]))
+		logSumExp := g.add(g.log(denominator),g.constant(maxLogit))
+		loss = g.add(loss, g.sub(logSumExp, logits[target]))
 	}
 	return g, g.scale(loss, 1/float64(len(states)))
 }
