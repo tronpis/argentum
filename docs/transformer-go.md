@@ -23,8 +23,10 @@ El BPE se aprende únicamente sobre el segmento de entrenamiento (90% inicial); 
 - La máscara causal se aplica en el recorrido secuencial: cada posición consulta únicamente claves y valores pasados y presentes.
 - El entrenamiento usa teacher forcing y entropía cruzada de siguiente token.
 - El grafo de autodiferenciación ejecuta reverse-mode AD. Es apropiado para prototipos pequeños, pero consume memoria; comenzar con dimensiones y contextos modestos.
+- La configuración exige que `Dim` sea divisible por `Heads` y que `Heads` sea divisible por `KVHeads`. Si se omite `KVHeads`, se usa atención MHA (`KVHeads = Heads`).
+- La generación calcula softmax restando el máximo antes de aplicar temperatura y rechaza logits no finitos para evitar distribuciones corruptas.
 - El decaimiento AdamW se aplica de forma desacoplada a los parámetros que participan en cada paso.
-- El checkpoint guarda pesos y vocabulario BPE para que generación y tokenización compartan el mismo mapeo.
+- El checkpoint guarda pesos y vocabulario BPE para que generación y tokenización compartan el mismo mapeo. Antes de guardarlo o cargarlo se validan dimensiones, reglas BPE y valores finitos; el guardado escribe primero un temporal sincronizado y luego reemplaza el archivo de destino.
 
 ## Verificación
 
