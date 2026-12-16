@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"os"
 	"testing"
 )
 
@@ -67,5 +68,28 @@ func TestBPETokenizerValidateChecksMergeContents(t *testing.T) {
 	tokenizer.Vocab[256][0] ^= 0xff
 	if err := tokenizer.Validate(); err == nil {
 		t.Fatal("se esperaba rechazar un token que no coincide con la regla BPE")
+	}
+}
+
+func TestSaveInvalidTransformerPreservesExistingCheckpoint(t *testing.T) {
+	path := t.TempDir() + "/model.gob"
+	previous := []byte("checkpoint anterior")
+	if err := os.WriteFile(path, previous, 0600); err != nil {
+		t.Fatal(err)
+	}
+	model, err := NewTransformerLM(AttentionConfig{Dim: 4, Heads: 2, KVHeads: 1}, 1, 8, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model.Embeddings[0] = math.Inf(1)
+	if err := SaveTransformerLM(path, model); err == nil {
+		t.Fatal("se esperaba rechazar el modelo inválido")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(previous) {
+		t.Fatalf("el checkpoint anterior fue alterado: %q", got)
 	}
 }
