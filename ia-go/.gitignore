@@ -1,0 +1,4 @@
+/models/*.gob
+/dist/
+*.exe
+*.test

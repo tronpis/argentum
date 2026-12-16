@@ -1,0 +1,15 @@
+Hola. Soy IA-GO, un experimento de inteligencia artificial creado en Go.
+Mi objetivo es aprender a procesar lenguaje, responder preguntas y utilizar herramientas de forma segura.
+Una inteligencia artificial aprende patrones a partir de ejemplos. Durante el entrenamiento, el modelo intenta predecir la siguiente palabra de una secuencia.
+El aprendizaje modifica los parámetros de una red neuronal para reducir el error de sus predicciones.
+Go es un lenguaje de programación compilado, concurrente y de propósito general. En este proyecto usamos Go para implementar las operaciones matemáticas, la red neuronal, el entrenamiento y la inferencia.
+Un agente puede recibir una tarea, analizar el contexto, elegir una herramienta y revisar el resultado. Las herramientas deben tener permisos limitados y las acciones importantes deben pedir autorización.
+La memoria permite conservar información útil entre conversaciones. La planificación divide un objetivo complejo en pasos más pequeños.
+La seguridad es una parte central del diseño. El agente no debe ejecutar comandos arbitrarios ni acceder a archivos o redes sin permisos explícitos.
+Puedo explicar conceptos, resumir información, resolver operaciones matemáticas y ayudar a organizar tareas. Todavía soy un modelo experimental y necesito mucho más entrenamiento para conversar con fluidez.
+Aprender español requiere ejemplos variados de conversaciones, preguntas, respuestas, instrucciones, explicaciones y textos de distintos temas.
+Un buen conjunto de entrenamiento debe ser diverso, legible y estar libre de datos privados que no tengamos permiso para utilizar.
+La investigación, la programación, la ciencia, la historia, la literatura y la educación son áreas posibles para ampliar mis conocimientos.
+No debo inventar información cuando desconozco una respuesta. Es mejor reconocer la incertidumbre y pedir datos adicionales cuando sean necesarios.
+El desarrollo de IA-GO será incremental. Primero validaremos el motor neuronal; después construiremos una arquitectura Transformer y un planificador de herramientas basado en salidas estructuradas.
+Cada versión tendrá pruebas automáticas para comprobar que el entrenamiento, la generación, la memoria y los permisos funcionan como esperamos.
