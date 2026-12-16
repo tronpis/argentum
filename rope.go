@@ -10,15 +10,19 @@ type RotaryEmbedding struct {
 }
 
 func NewRotaryEmbedding(base float64) RotaryEmbedding {
-	if base <= 1 {
+	if base <= 1 || math.IsNaN(base) || math.IsInf(base, 0) {
 		base = 10000
 	}
 	return RotaryEmbedding{Base: base}
 }
 
 func (r RotaryEmbedding) rotate(vector []float64, position int, inverse bool) {
+	base := r.Base
+	if base <= 1 || math.IsNaN(base) || math.IsInf(base, 0) {
+		base = 10000
+	}
 	for i := 0; i+1 < len(vector); i += 2 {
-		frequency := math.Pow(r.Base, -float64(i)/float64(len(vector)))
+		frequency := math.Pow(base, -float64(i)/float64(len(vector)))
 		angle := float64(position) * frequency
 		if inverse {
 			angle = -angle
