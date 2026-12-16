@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"path/filepath"
 )
 
 func (m *TransformerLM) lossAndEmbeddingGradients(data []byte) (float64, []float64) {
@@ -116,16 +117,35 @@ func (m *TransformerLM) Evaluate(data []byte, sequenceLength int) float64 {
 }
 
 func SaveTransformerLM(path string, model *TransformerLM) error {
+	if path == "" {
+		return fmt.Errorf("la ruta del checkpoint está vacía")
+	}
 	if err := model.Validate(); err != nil {
 		return fmt.Errorf("no se puede guardar un Transformer inválido: %w", err)
 	}
-	file, err := os.Create(path)
+
+	// El temporal se crea junto al destino para que el rename ocurra en el
+	// mismo filesystem. Un fallo de escritura no destruye el checkpoint previo.
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	tempPath := file.Name()
+	defer os.Remove(tempPath)
+
 	if err := gob.NewEncoder(file).Encode(model); err != nil {
+		_ = file.Close()
 		return fmt.Errorf("no se pudo codificar el checkpoint: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("no se pudo sincronizar el checkpoint: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("no se pudo cerrar el checkpoint: %w", err)
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		return fmt.Errorf("no se pudo reemplazar el checkpoint: %w", err)
 	}
 	return nil
 }
