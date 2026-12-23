@@ -152,6 +152,15 @@ go test ./...
 go vet ./...
 ```
 
+En Linux puedes ejecutar la validación completa y generar el binario con un solo comando:
+
+```bash
+./build.sh
+./dist/argentum
+```
+
+El script ejecuta tests normales, `go vet`, el race detector y finalmente compila `dist/argentum`.
+
 ## Licencia
 
 Consulta [LICENSE](LICENSE).
@@ -163,7 +172,7 @@ Ver [docs/transformer-go.md](docs/transformer-go.md) para los detalles de atenci
 
 ## Runtime MoE distribuido
 
-Argentum incluye un runtime Mixture-of-Experts (MoE) con routing `top-k`, capacity factor, balanceo de carga, expertos distribuidos por shard y dispatch/combine tipo All-to-All. `LocalTransport` permite probarlo en un proceso; `RPCTransport` conecta workers reales por TCP mediante `net/rpc`.
+Argentum incluye un runtime Mixture-of-Experts (MoE) con routing `top-k`, capacity factor, balanceo de carga, expertos distribuidos por shard y dispatch/combine tipo All-to-All. `LocalTransport` permite probarlo en un proceso; `RPCTransport` conecta workers reales por TCP mediante `net/rpc`. Ambos transportes respetan la cancelación del `context.Context` para detener un forward cuando el coordinador cancela la operación.
 
 La configuración física de referencia para una arquitectura de aproximadamente 10T parámetros está disponible con:
 

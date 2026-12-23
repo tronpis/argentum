@@ -80,6 +80,19 @@ func TestMoEForwardRejectsWrongTokenDimension(t *testing.T) {
 	}
 }
 
+func TestMoEForwardHonorsCanceledContext(t *testing.T) {
+	config := MoEConfig{NumExperts: 2, ExpertsPerToken: 1, ModelDim: 2, ExpertHiddenDim: 4, CapacityFactor: 1.25, NumShards: 1}
+	runtime, err := NewLocalMoERuntime(config, 76)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := runtime.Forward(ctx, [][]float64{{1, 0}}); err == nil {
+		t.Fatal("se procesó un forward con contexto cancelado")
+	}
+}
+
 func TestMoERPCTransport(t *testing.T) {
 	config := MoEConfig{NumExperts: 2, ExpertsPerToken: 1, ModelDim: 2, ExpertHiddenDim: 4, CapacityFactor: 2, NumShards: 1}
 	shard := NewExpertShard(0, config, 71)

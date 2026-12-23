@@ -217,7 +217,13 @@ type MoETransport interface {
 
 type LocalTransport struct{ Shards map[int]*ExpertShard }
 
-func (t *LocalTransport) Exchange(_ context.Context, batches map[int]ExpertBatch) (map[int]ExpertBatchResult, error) {
+func (t *LocalTransport) Exchange(ctx context.Context, batches map[int]ExpertBatch) (map[int]ExpertBatchResult, error) {
+	if ctx == nil {
+		return nil, errors.New("contexto de transporte nulo")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	results := make(map[int]ExpertBatchResult, len(batches))
 	var lock sync.Mutex
 	var wg sync.WaitGroup
@@ -226,6 +232,14 @@ func (t *LocalTransport) Exchange(_ context.Context, batches map[int]ExpertBatch
 		wg.Add(1)
 		go func(id int, b ExpertBatch) {
 			defer wg.Done()
+			if err := ctx.Err(); err != nil {
+				lock.Lock()
+				if first == nil {
+					first = err
+				}
+				lock.Unlock()
+				return
+			}
 			shard := t.Shards[id]
 			if shard == nil {
 				lock.Lock()
@@ -237,6 +251,14 @@ func (t *LocalTransport) Exchange(_ context.Context, batches map[int]ExpertBatch
 			}
 			result := ExpertBatchResult{}
 			for _, item := range b.Items {
+				if err := ctx.Err(); err != nil {
+					lock.Lock()
+					if first == nil {
+						first = err
+					}
+					lock.Unlock()
+					return
+				}
 				expert := shard.Experts[item.Expert]
 				if expert == nil {
 					lock.Lock()
