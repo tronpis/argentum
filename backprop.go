@@ -30,6 +30,7 @@ type adGraph struct {
 	params    map[*float64]*adValue
 	order     []*float64
 	moeRoutes []adMoERoute
+	moeZLoss  []*adValue
 }
 
 type adMoERoute struct {
@@ -198,6 +199,21 @@ func adMoEForward(g *adGraph, block *TransformerBlock, input []*adValue) []*adVa
 	for i := range selected {
 		selected[i] = i
 	}
+	maxExpert := 0
+	for expert := 1; expert < len(scores); expert++ {
+		if scores[expert].value > scores[maxExpert].value {
+			maxExpert = expert
+		}
+	}
+	maxScoreNode := scores[maxExpert]
+	allExponentials := make([]*adValue, len(scores))
+	allDenominator := g.constant(0)
+	for expert, score := range scores {
+		allExponentials[expert] = g.exp(g.sub(score, maxScoreNode))
+		allDenominator = g.add(allDenominator, allExponentials[expert])
+	}
+	logSumExp := g.add(g.log(allDenominator), maxScoreNode)
+	g.moeZLoss = append(g.moeZLoss, g.mul(logSumExp, logSumExp))
 	sort.Slice(selected, func(i, j int) bool {
 		if scores[selected[i]].value == scores[selected[j]].value {
 			return selected[i] < selected[j]
@@ -376,6 +392,14 @@ func (m *TransformerLM) fullLoss(tokens []int) (*adGraph, *adValue) {
 			auxiliary = g.add(auxiliary, g.scale(meanProbability, load))
 		}
 		loss = g.add(loss, g.scale(auxiliary, m.MoELoadBalanceLossWeight*float64(numExperts)))
+	}
+	if len(g.moeZLoss) > 0 && m.MoERouterZLossWeight > 0 {
+		zLoss := g.constant(0)
+		for _, value := range g.moeZLoss {
+			zLoss = g.add(zLoss, value)
+		}
+		zLoss = g.scale(zLoss, 1/float64(len(g.moeZLoss)))
+		loss = g.add(loss, g.scale(zLoss, m.MoERouterZLossWeight))
 	}
 	return g, loss
 }

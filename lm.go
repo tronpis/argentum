@@ -17,6 +17,7 @@ type TransformerLM struct {
 	Embeddings               []float64
 	Stack                    *TransformerStack
 	MoELoadBalanceLossWeight float64
+	MoERouterZLossWeight     float64
 }
 
 func NewTransformerLM(config AttentionConfig, layers, intermediate int, seed int64) (*TransformerLM, error) {
@@ -60,6 +61,7 @@ func NewTransformerLMWithTokenizerAndStack(config AttentionConfig, layers, inter
 		Embeddings:               make([]float64, len(tokenizer.Vocab)*config.Dim),
 		Stack:                    stack,
 		MoELoadBalanceLossWeight: 0.01,
+		MoERouterZLossWeight:     0.001,
 	}
 	r := rand.New(rand.NewSource(seed))
 	scale := 1 / math.Sqrt(float64(config.Dim))

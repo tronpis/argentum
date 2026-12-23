@@ -158,10 +158,11 @@ lm, err := NewTransformerLMWithMoE(
     6, 1024, moe, 42,
 )
 lm.MoELoadBalanceLossWeight = 0.01
+lm.MoERouterZLossWeight = 0.001
 lm.TrainFull(corpus, 1000, 64, 0.001, 42)
 ```
 
-`TrainFull` propaga gradientes por RMSNorm, router, softmax de los expertos seleccionados y las tres matrices de cada experto activo. La selección top-k es discreta durante cada forward; los scores y pesos softmax dentro del conjunto seleccionado sí son diferenciables. La pérdida auxiliar usa `N * sum(load_i * mean_probability_i)` y se suma al objetivo con `MoELoadBalanceLossWeight`. Esta primera integración es local (`NumShards=1`); el runtime RPC distribuido queda como la siguiente capa para entrenar expertos repartidos entre workers.
+`TrainFull` propaga gradientes por RMSNorm, router, softmax de los expertos seleccionados y las tres matrices de cada experto activo. La selección top-k es discreta durante cada forward; los scores y pesos softmax dentro del conjunto seleccionado sí son diferenciables. La pérdida auxiliar usa `N * sum(load_i * mean_probability_i)` y se suma al objetivo con `MoELoadBalanceLossWeight`; el `router z-loss`, configurable con `MoERouterZLossWeight`, penaliza logits globales demasiado grandes. Esta primera integración es local (`NumShards=1`); el runtime RPC distribuido queda como la siguiente capa para entrenar expertos repartidos entre workers.
 
 ## Desarrollo
 
