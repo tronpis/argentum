@@ -200,4 +200,6 @@ El conteo de memoria se puede consultar por worker con `config.ExpertsInShard(sh
 
 `MoERuntime.Forward` valida que cada token tenga exactamente `ModelDim` valores antes del routing. Esto evita aceptar silenciosamente vectores truncados y detectar errores de integración antes de enviar datos por la red.
 
+El router usa un desempate estable por ID de experto cuando dos scores son iguales, lo que mejora la reproducibilidad entre ejecuciones. Además, el forward rechaza valores `NaN` o infinitos en las activaciones antes de calcular logits, probabilidades o balance loss.
+
 Para una implementación física de 10T se necesitan muchos nodos, almacenamiento distribuido, checkpoints particionados y un backend de comunicación de alto rendimiento; el transporte RPC incluido es funcional y sirve como baseline, pero para producción conviene sustituirlo por NCCL/RDMA.

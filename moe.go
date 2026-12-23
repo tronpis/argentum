@@ -115,7 +115,12 @@ func (r *Router) Route(tokens [][]float64) ([]RouteAssignment, float64) {
 			}
 			scores[expert] = scored{expert, score}
 		}
-		sort.Slice(scores, func(i, j int) bool { return scores[i].score > scores[j].score })
+		sort.Slice(scores, func(i, j int) bool {
+			if scores[i].score == scores[j].score {
+				return scores[i].expert < scores[j].expert
+			}
+			return scores[i].score > scores[j].score
+		})
 		top := scores[:r.Config.ExpertsPerToken]
 		maxScore := top[0].score
 		denominator := 0.0
@@ -408,6 +413,11 @@ func (m *MoERuntime) Forward(ctx context.Context, tokens [][]float64) ([][]float
 	for i, token := range tokens {
 		if len(token) != m.Config.ModelDim {
 			return nil, 0, fmt.Errorf("token %d tiene dimensión %d; se esperaba %d", i, len(token), m.Config.ModelDim)
+		}
+		for d, value := range token {
+			if math.IsNaN(value) || math.IsInf(value, 0) {
+				return nil, 0, fmt.Errorf("token %d contiene un valor no finito en la dimensión %d", i, d)
+			}
 		}
 	}
 	assignments, balance := m.Router.Route(tokens)

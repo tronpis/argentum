@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"net"
 	"testing"
 )
@@ -77,6 +78,34 @@ func TestMoEForwardRejectsWrongTokenDimension(t *testing.T) {
 	}
 	if _, _, err := runtime.Forward(context.Background(), [][]float64{{1}}); err == nil {
 		t.Fatal("se aceptó un token con dimensión incorrecta")
+	}
+}
+
+func TestRouterUsesDeterministicTieBreak(t *testing.T) {
+	config := MoEConfig{NumExperts: 4, ExpertsPerToken: 2, ModelDim: 2, ExpertHiddenDim: 4, CapacityFactor: 2, NumShards: 2}
+	router := NewRouter(config, 77)
+	for i := range router.Weights {
+		router.Weights[i] = 0
+	}
+	for i := range router.Bias {
+		router.Bias[i] = 0
+	}
+	assignments, _ := router.Route([][]float64{{1, 0}})
+	if len(assignments) != 2 || assignments[0].Expert != 0 || assignments[1].Expert != 1 {
+		t.Fatalf("desempate de routing no determinista: %+v", assignments)
+	}
+}
+
+func TestMoEForwardRejectsNonFiniteToken(t *testing.T) {
+	config := MoEConfig{NumExperts: 2, ExpertsPerToken: 1, ModelDim: 2, ExpertHiddenDim: 4, CapacityFactor: 1.25, NumShards: 1}
+	runtime, err := NewRemoteMoERuntime(config, 78, &LocalTransport{Shards: map[int]*ExpertShard{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, _, err := runtime.Forward(context.Background(), [][]float64{{value, 0}}); err == nil {
+			t.Fatalf("se aceptó valor no finito %v", value)
+		}
 	}
 }
 
