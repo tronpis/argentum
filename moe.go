@@ -26,7 +26,9 @@ type MoEConfig struct {
 }
 
 func New10TMoEConfig() MoEConfig {
-	return MoEConfig{NumExperts: 2048, ExpertsPerToken: 2, ModelDim: 16384, ExpertHiddenDim: 49152, CapacityFactor: 1.25, TotalParameters: 10_000_000_000_000, NumShards: 256}
+	// 2,048 * 3 * 16,384 * 99,341 = 9,999,992,487,936 parámetros
+	// en los expertos SwiGLU, antes de sumar router, atención y normas.
+	return MoEConfig{NumExperts: 2048, ExpertsPerToken: 2, ModelDim: 16384, ExpertHiddenDim: 99341, CapacityFactor: 1.25, TotalParameters: 10_000_000_000_000, NumShards: 256}
 }
 
 func (c MoEConfig) Validate() error {
@@ -47,6 +49,15 @@ func (c MoEConfig) Validate() error {
 
 func (c MoEConfig) ExpertsPerShard() int          { return (c.NumExperts + c.NumShards - 1) / c.NumShards }
 func (c MoEConfig) ShardForExpert(expert int) int { return expert * c.NumShards / c.NumExperts }
+func (c MoEConfig) ParametersPerExpert() uint64 {
+	return uint64(3) * uint64(c.ModelDim) * uint64(c.ExpertHiddenDim)
+}
+func (c MoEConfig) ExpertParameterCount() uint64 {
+	return uint64(c.NumExperts) * c.ParametersPerExpert()
+}
+func (c MoEConfig) ParametersPerShard() uint64 {
+	return uint64(c.ExpertsPerShard()) * c.ParametersPerExpert()
+}
 
 // RouteAssignment es una arista token->experto. Weight es la probabilidad
 // normalizada del router usada al combinar las salidas de top-k expertos.
@@ -339,6 +350,20 @@ func NewLocalMoERuntime(config MoEConfig, seed int64) (*MoERuntime, error) {
 	}
 	return &MoERuntime{Config: config, Router: NewRouter(config, seed), Transport: &LocalTransport{Shards: shards}}, nil
 }
+
+// NewRemoteMoERuntime crea únicamente el router y el transporte. Los pesos
+// reales se materializan en cada worker mediante NewExpertShard(shardID,...),
+// por lo que el coordinador no reserva los 10T parámetros.
+func NewRemoteMoERuntime(config MoEConfig, seed int64, transport MoETransport) (*MoERuntime, error) {
+	if err := config.Validate(); err != nil {
+		return nil, err
+	}
+	if transport == nil {
+		return nil, errors.New("transporte MoE requerido")
+	}
+	return &MoERuntime{Config: config, Router: NewRouter(config, seed), Transport: transport}, nil
+}
+
 func (m *MoERuntime) Forward(ctx context.Context, tokens [][]float64) ([][]float64, float64, error) {
 	assignments, balance := m.Router.Route(tokens)
 	batches := make(map[int]ExpertBatch)

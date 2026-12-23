@@ -36,8 +36,22 @@ func Test10TMoEConfigIsSymbolic(t *testing.T) {
 	if config.TotalParameters != 10_000_000_000_000 || config.NumExperts == 0 {
 		t.Fatalf("configuración 10T inválida: %+v", config)
 	}
+	if config.ExpertParameterCount() != 9_999_992_487_936 {
+		t.Fatalf("conteo físico de expertos inesperado: %d", config.ExpertParameterCount())
+	}
 	if err := config.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoteMoERuntimeDoesNotMaterializeCoordinatorExperts(t *testing.T) {
+	config := MoEConfig{NumExperts: 4, ExpertsPerToken: 1, ModelDim: 2, ExpertHiddenDim: 4, CapacityFactor: 1.25, NumShards: 2}
+	runtime, err := NewRemoteMoERuntime(config, 73, &LocalTransport{Shards: map[int]*ExpertShard{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.Router == nil || runtime.Transport == nil {
+		t.Fatal("runtime remoto incompleto")
 	}
 }
 

@@ -165,14 +165,15 @@ Ver [docs/transformer-go.md](docs/transformer-go.md) para los detalles de atenci
 
 Argentum incluye un runtime Mixture-of-Experts (MoE) con routing `top-k`, capacity factor, balanceo de carga, expertos distribuidos por shard y dispatch/combine tipo All-to-All. `LocalTransport` permite probarlo en un proceso; `RPCTransport` conecta workers reales por TCP mediante `net/rpc`.
 
-La configuración simbólica para una arquitectura de 10T parámetros está disponible con:
+La configuración física de referencia para una arquitectura de aproximadamente 10T parámetros está disponible con:
 
 ```go
 config := New10TMoEConfig()
-runtime, _ := NewLocalMoERuntime(config, 42)
+transport, _ := DialRPCShards(shardAddresses)
+runtime, _ := NewRemoteMoERuntime(config, 42, transport)
 ```
 
-Esta configuración describe el presupuesto de parámetros sin reservar 10T en memoria. Los workers cargan únicamente los expertos de su shard:
+El coordinador remoto no reserva los expertos. Cada worker materializa únicamente los parámetros de su shard:
 
 ```go
 listener, _ := net.Listen("tcp", ":9001")
@@ -184,4 +185,6 @@ runtime.Transport = transport
 outputs, balanceLoss, _ := runtime.Forward(ctx, tokenVectors)
 ```
 
-Para una implementación física de 10T se necesitan muchos nodos, almacenamiento distribuido, checkpoints particionados y un backend de comunicación de alto rendimiento; el transporte RPC incluido es una referencia funcional y no sustituye a NCCL/RDMA para producción.
+`New10TMoEConfig` calcula 9.999.992.487.936 parámetros en los expertos SwiGLU, antes de router, atención y normas, y reserva un presupuesto total de 10.000.000.000.000. `NewLocalMoERuntime` es solo para configuraciones pequeñas; para 10T se debe usar `NewRemoteMoERuntime` y arrancar un worker real por shard.
+
+Para una implementación física de 10T se necesitan muchos nodos, almacenamiento distribuido, checkpoints particionados y un backend de comunicación de alto rendimiento; el transporte RPC incluido es funcional y sirve como baseline, pero para producción conviene sustituirlo por NCCL/RDMA.
