@@ -187,4 +187,8 @@ outputs, balanceLoss, _ := runtime.Forward(ctx, tokenVectors)
 
 `New10TMoEConfig` calcula 9.999.992.487.936 parámetros en los expertos SwiGLU, antes de router, atención y normas, y reserva un presupuesto total de 10.000.000.000.000. `NewLocalMoERuntime` es solo para configuraciones pequeñas; para 10T se debe usar `NewRemoteMoERuntime` y arrancar un worker real por shard.
 
+El conteo de memoria se puede consultar por worker con `config.ExpertsInShard(shard)` y `config.ParametersForShard(shard)`. A diferencia de un cálculo basado únicamente en `ceil`, estos métodos cuentan exactamente los expertos asignados por `ShardForExpert`, de modo que la suma de todos los shards coincide con `ExpertParameterCount()`.
+
+`MoERuntime.Forward` valida que cada token tenga exactamente `ModelDim` valores antes del routing. Esto evita aceptar silenciosamente vectores truncados y detectar errores de integración antes de enviar datos por la red.
+
 Para una implementación física de 10T se necesitan muchos nodos, almacenamiento distribuido, checkpoints particionados y un backend de comunicación de alto rendimiento; el transporte RPC incluido es funcional y sirve como baseline, pero para producción conviene sustituirlo por NCCL/RDMA.

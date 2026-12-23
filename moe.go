@@ -49,6 +49,18 @@ func (c MoEConfig) Validate() error {
 
 func (c MoEConfig) ExpertsPerShard() int          { return (c.NumExperts + c.NumShards - 1) / c.NumShards }
 func (c MoEConfig) ShardForExpert(expert int) int { return expert * c.NumShards / c.NumExperts }
+func (c MoEConfig) ExpertsInShard(shard int) int {
+	if shard < 0 || shard >= c.NumShards {
+		return 0
+	}
+	count := 0
+	for expert := 0; expert < c.NumExperts; expert++ {
+		if c.ShardForExpert(expert) == shard {
+			count++
+		}
+	}
+	return count
+}
 func (c MoEConfig) ParametersPerExpert() uint64 {
 	return uint64(3) * uint64(c.ModelDim) * uint64(c.ExpertHiddenDim)
 }
@@ -56,7 +68,10 @@ func (c MoEConfig) ExpertParameterCount() uint64 {
 	return uint64(c.NumExperts) * c.ParametersPerExpert()
 }
 func (c MoEConfig) ParametersPerShard() uint64 {
-	return uint64(c.ExpertsPerShard()) * c.ParametersPerExpert()
+	return uint64(c.ExpertsInShard(0)) * c.ParametersPerExpert()
+}
+func (c MoEConfig) ParametersForShard(shard int) uint64 {
+	return uint64(c.ExpertsInShard(shard)) * c.ParametersPerExpert()
 }
 
 // RouteAssignment es una arista token->experto. Weight es la probabilidad
@@ -365,6 +380,14 @@ func NewRemoteMoERuntime(config MoEConfig, seed int64, transport MoETransport) (
 }
 
 func (m *MoERuntime) Forward(ctx context.Context, tokens [][]float64) ([][]float64, float64, error) {
+	if ctx == nil {
+		return nil, 0, errors.New("contexto MoE nulo")
+	}
+	for i, token := range tokens {
+		if len(token) != m.Config.ModelDim {
+			return nil, 0, fmt.Errorf("token %d tiene dimensión %d; se esperaba %d", i, len(token), m.Config.ModelDim)
+		}
+	}
 	assignments, balance := m.Router.Route(tokens)
 	batches := make(map[int]ExpertBatch)
 	for _, a := range assignments {
