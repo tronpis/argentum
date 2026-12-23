@@ -5,6 +5,7 @@ import (
 	"math"
 	"net"
 	"testing"
+	"time"
 )
 
 func TestMoERuntimeRoutingAndLocalShards(t *testing.T) {
@@ -146,5 +147,26 @@ func TestMoERPCTransport(t *testing.T) {
 	}
 	if err := transport.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServeExpertShardContextStopsWorker(t *testing.T) {
+	config := MoEConfig{NumExperts: 1, ExpertsPerToken: 1, ModelDim: 2, ExpertHiddenDim: 4, CapacityFactor: 1, NumShards: 1}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errs := make(chan error, 1)
+	go func() { errs <- ServeExpertShardContext(ctx, listener, NewExpertShard(0, config, 79)) }()
+	cancel()
+	select {
+	case err := <-errs:
+		if err != context.Canceled {
+			t.Fatalf("error de apagado inesperado: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("el worker no terminó después de cancelar el contexto")
 	}
 }

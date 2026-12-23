@@ -336,22 +336,53 @@ func DialRPCShards(addresses map[int]string) (*RPCTransport, error) {
 	return transport, nil
 }
 
-// ServeExpertShard expone un worker por TCP. Cada proceso puede cargar solo su
-// subconjunto de expertos y atender batches recibidos por All-to-All lógico.
-func ServeExpertShard(listener net.Listener, shard *ExpertShard) error {
+// ServeExpertShardContext expone un worker por TCP y cierra el listener cuando
+// ctx termina. Cada proceso carga solo su subconjunto de expertos.
+func ServeExpertShardContext(ctx context.Context, listener net.Listener, shard *ExpertShard) error {
+	if ctx == nil {
+		return errors.New("contexto del worker nulo")
+	}
+	if listener == nil {
+		return errors.New("listener del worker nulo")
+	}
 	server := rpc.NewServer()
 	if err := server.RegisterName("RPCExpertWorker", &RPCExpertWorker{Shard: shard}); err != nil {
 		return err
 	}
+	closed := make(chan struct{})
+	defer close(closed)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = listener.Close()
+		case <-closed:
+		}
+	}()
 	for {
 		connection, err := listener.Accept()
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return err
 		}
 		go server.ServeConn(connection)
 	}
 }
+
+// ServeExpertShard conserva la API original para workers que viven hasta que
+// el listener se cierre externamente.
+func ServeExpertShard(listener net.Listener, shard *ExpertShard) error {
+	return ServeExpertShardContext(context.Background(), listener, shard)
+}
+
 func (t *RPCTransport) Exchange(ctx context.Context, batches map[int]ExpertBatch) (map[int]ExpertBatchResult, error) {
+	if ctx == nil {
+		return nil, errors.New("contexto RPC nulo")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	results := make(map[int]ExpertBatchResult)
 	var lock sync.Mutex
 	var wg sync.WaitGroup

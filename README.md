@@ -206,3 +206,5 @@ El router usa un desempate estable por ID de experto cuando dos scores son igual
 Para una implementación física de 10T se necesitan muchos nodos, almacenamiento distribuido, checkpoints particionados y un backend de comunicación de alto rendimiento; el transporte RPC incluido es funcional y sirve como baseline, pero para producción conviene sustituirlo por NCCL/RDMA.
 
 `RPCTransport.Close()` cierra las conexiones TCP de todos los shards y debe llamarse cuando termina el coordinador para liberar sockets y recursos de red.
+
+Para apagar workers de forma controlada, usa `ServeExpertShardContext(ctx, listener, shard)`: al cancelar `ctx`, el listener se cierra y la función termina con `context.Canceled`. `ServeExpertShard` sigue disponible como atajo para procesos que deben permanecer activos hasta que el listener sea cerrado externamente.
