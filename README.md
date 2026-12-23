@@ -160,3 +160,28 @@ Consulta [LICENSE](LICENSE).
 ## Motor Transformer y tokenización
 
 Ver [docs/transformer-go.md](docs/transformer-go.md) para los detalles de atención causal, embeddings posicionales, RMSNorm, SwiGLU, backpropagation completa, AdamW y BPE propio.
+
+## Runtime MoE distribuido
+
+Argentum incluye un runtime Mixture-of-Experts (MoE) con routing `top-k`, capacity factor, balanceo de carga, expertos distribuidos por shard y dispatch/combine tipo All-to-All. `LocalTransport` permite probarlo en un proceso; `RPCTransport` conecta workers reales por TCP mediante `net/rpc`.
+
+La configuración simbólica para una arquitectura de 10T parámetros está disponible con:
+
+```go
+config := New10TMoEConfig()
+runtime, _ := NewLocalMoERuntime(config, 42)
+```
+
+Esta configuración describe el presupuesto de parámetros sin reservar 10T en memoria. Los workers cargan únicamente los expertos de su shard:
+
+```go
+listener, _ := net.Listen("tcp", ":9001")
+shard := NewExpertShard(0, config, 42)
+go ServeExpertShard(listener, shard)
+
+transport, _ := DialRPCShards(map[int]string{0: "worker-0:9001"})
+runtime.Transport = transport
+outputs, balanceLoss, _ := runtime.Forward(ctx, tokenVectors)
+```
+
+Para una implementación física de 10T se necesitan muchos nodos, almacenamiento distribuido, checkpoints particionados y un backend de comunicación de alto rendimiento; el transporte RPC incluido es una referencia funcional y no sustituye a NCCL/RDMA para producción.
