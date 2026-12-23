@@ -144,6 +144,25 @@ go run . generate-transformer \
 
 La ruta `train-transformer` usa teacher forcing, autodiferenciación reversa y Adam para actualizar embeddings atados, proyecciones Q/K/V/O, RoPE, RMSNorm, conexiones residuales y las tres matrices de SwiGLU en todas las capas del stack.
 
+### Transformer-MoE entrenable
+
+La Fase 1 agrega una variante opt-in que sustituye la FFN densa por expertos `SwiGLU` locales, manteniendo la atención causal, los residuales, RoPE y el KV cache:
+
+```go
+moe := MoEConfig{
+    NumExperts: 4, ExpertsPerToken: 2, ModelDim: 256,
+    ExpertHiddenDim: 1024, CapacityFactor: 1.25, NumShards: 1,
+}
+lm, err := NewTransformerLMWithMoE(
+    AttentionConfig{Dim: 256, Heads: 8, KVHeads: 2, RoPE: NewRotaryEmbedding(10000)},
+    6, 1024, moe, 42,
+)
+lm.MoELoadBalanceLossWeight = 0.01
+lm.TrainFull(corpus, 1000, 64, 0.001, 42)
+```
+
+`TrainFull` propaga gradientes por RMSNorm, router, softmax de los expertos seleccionados y las tres matrices de cada experto activo. La selección top-k es discreta durante cada forward; los scores y pesos softmax dentro del conjunto seleccionado sí son diferenciables. La pérdida auxiliar usa `N * sum(load_i * mean_probability_i)` y se suma al objetivo con `MoELoadBalanceLossWeight`. Esta primera integración es local (`NumShards=1`); el runtime RPC distribuido queda como la siguiente capa para entrenar expertos repartidos entre workers.
+
 ## Desarrollo
 
 ```bash

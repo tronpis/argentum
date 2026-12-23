@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
 )
@@ -60,6 +61,7 @@ type TransformerBlock struct {
 	Attention *MaskedSelfAttention
 	FFNNorm   RMSNorm
 	FFN       *SwiGLU
+	MoE       *MoETransformerBlock
 }
 
 func NewTransformerBlock(config AttentionConfig, intermediate int, seed int64) *TransformerBlock {
@@ -67,7 +69,28 @@ func NewTransformerBlock(config AttentionConfig, intermediate int, seed int64) *
 	return &TransformerBlock{Attention: attention, FFNNorm: NewRMSNorm(config.Dim, 1e-6), FFN: NewSwiGLU(config.Dim, intermediate, seed+1)}
 }
 
+// NewTransformerBlockWithMoE mantiene la atención y sustituye únicamente la
+// FFN por expertos locales. La fábrica antigua sigue creando bloques densos.
+func NewTransformerBlockWithMoE(config AttentionConfig, intermediate int, moeConfig MoEConfig, seed int64) (*TransformerBlock, error) {
+	block := NewTransformerBlock(config, intermediate, seed)
+	if moeConfig.ModelDim == 0 {
+		moeConfig.ModelDim = config.Dim
+	}
+	moe, err := NewMoETransformerBlock(moeConfig, seed+1)
+	if err != nil {
+		return nil, err
+	}
+	if moe.Config.ModelDim != config.Dim {
+		return nil, fmt.Errorf("dim MoE (%d) y Transformer (%d) difieren", moe.Config.ModelDim, config.Dim)
+	}
+	block.MoE = moe
+	return block, nil
+}
+
 func (b *TransformerBlock) applyFFN(input []float64) []float64 {
+	if b.MoE != nil {
+		return b.MoE.Append(input)
+	}
 	return addResidual(input, b.FFN.Apply(b.FFNNorm.Apply(input)))
 }
 

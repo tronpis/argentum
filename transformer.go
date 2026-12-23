@@ -60,6 +60,27 @@ func NewTransformerStack(layers int, config AttentionConfig, intermediate int, s
 	return stack, nil
 }
 
+// NewTransformerStackWithMoE es la variante opt-in; el constructor existente
+// conserva exactamente la arquitectura densa y su formato de checkpoint.
+func NewTransformerStackWithMoE(layers int, config AttentionConfig, intermediate int, moeConfig MoEConfig, seed int64) (*TransformerStack, error) {
+	if layers < 1 {
+		return nil, fmt.Errorf("layers debe ser >= 1")
+	}
+	var err error
+	config, err = normalizeAttentionConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	stack := &TransformerStack{Dim: config.Dim, Norm: NewRMSNorm(config.Dim, 1e-6), Blocks: make([]*TransformerBlock, layers)}
+	for i := range stack.Blocks {
+		stack.Blocks[i], err = NewTransformerBlockWithMoE(config, intermediate, moeConfig, seed+int64(i)*1009)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return stack, nil
+}
+
 func (s *TransformerStack) NewCache() *TransformerCache {
 	cache := &TransformerCache{Layers: make([]*KVCache, len(s.Blocks))}
 	for i, block := range s.Blocks {

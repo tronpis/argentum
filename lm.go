@@ -11,18 +11,28 @@ import (
 // TransformerLM conecta BPE, embeddings, stack causal y una cabeza de salida
 // atada a la matriz de embeddings.
 type TransformerLM struct {
-	Tokenizer *BPETokenizer
-	VocabSize int
-	Dim int
-	Embeddings []float64
-	Stack *TransformerStack
+	Tokenizer                *BPETokenizer
+	VocabSize                int
+	Dim                      int
+	Embeddings               []float64
+	Stack                    *TransformerStack
+	MoELoadBalanceLossWeight float64
 }
 
 func NewTransformerLM(config AttentionConfig, layers, intermediate int, seed int64) (*TransformerLM, error) {
 	return NewTransformerLMWithTokenizer(config, layers, intermediate, seed, NewBPETokenizer())
 }
 
+// NewTransformerLMWithMoE habilita expertos locales sin cambiar la API densa.
+func NewTransformerLMWithMoE(config AttentionConfig, layers, intermediate int, moeConfig MoEConfig, seed int64) (*TransformerLM, error) {
+	return NewTransformerLMWithTokenizerAndStack(config, layers, intermediate, seed, NewBPETokenizer(), true, moeConfig)
+}
+
 func NewTransformerLMWithTokenizer(config AttentionConfig, layers, intermediate int, seed int64, tokenizer *BPETokenizer) (*TransformerLM, error) {
+	return NewTransformerLMWithTokenizerAndStack(config, layers, intermediate, seed, tokenizer, false, MoEConfig{})
+}
+
+func NewTransformerLMWithTokenizerAndStack(config AttentionConfig, layers, intermediate int, seed int64, tokenizer *BPETokenizer, useMoE bool, moeConfig MoEConfig) (*TransformerLM, error) {
 	var err error
 	config, err = normalizeAttentionConfig(config)
 	if err != nil {
@@ -34,16 +44,22 @@ func NewTransformerLMWithTokenizer(config AttentionConfig, layers, intermediate 
 	if err := tokenizer.Validate(); err != nil {
 		return nil, err
 	}
-	stack, err := NewTransformerStack(layers, config, intermediate, seed+1)
+	var stack *TransformerStack
+	if useMoE {
+		stack, err = NewTransformerStackWithMoE(layers, config, intermediate, moeConfig, seed+1)
+	} else {
+		stack, err = NewTransformerStack(layers, config, intermediate, seed+1)
+	}
 	if err != nil {
 		return nil, err
 	}
 	lm := &TransformerLM{
-		Tokenizer: tokenizer,
-		VocabSize: len(tokenizer.Vocab),
-		Dim: config.Dim,
-		Embeddings: make([]float64, len(tokenizer.Vocab)*config.Dim),
-		Stack: stack,
+		Tokenizer:                tokenizer,
+		VocabSize:                len(tokenizer.Vocab),
+		Dim:                      config.Dim,
+		Embeddings:               make([]float64, len(tokenizer.Vocab)*config.Dim),
+		Stack:                    stack,
+		MoELoadBalanceLossWeight: 0.01,
 	}
 	r := rand.New(rand.NewSource(seed))
 	scale := 1 / math.Sqrt(float64(config.Dim))

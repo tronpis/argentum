@@ -99,6 +99,47 @@ func (m *TransformerLM) Validate() error {
 				return err
 			}
 		}
+		if block.MoE != nil {
+			moe := block.MoE
+			if err := moe.Config.Validate(); err != nil {
+				return fmt.Errorf("bloque %d MoE: %w", index, err)
+			}
+			if moe.Config.NumShards != 1 || moe.Config.ModelDim != m.Dim {
+				return fmt.Errorf("bloque %d MoE: configuración incompatible con el Transformer", index)
+			}
+			if moe.Router == nil || len(moe.Router.Bias) != moe.Config.NumExperts || len(moe.Router.Weights) != moe.Config.ModelDim*moe.Config.NumExperts {
+				return fmt.Errorf("bloque %d MoE: router incompleto", index)
+			}
+			if err := validateFinite(fmt.Sprintf("bloque %d MoE router weights", index), moe.Router.Weights); err != nil {
+				return err
+			}
+			if err := validateFinite(fmt.Sprintf("bloque %d MoE router bias", index), moe.Router.Bias); err != nil {
+				return err
+			}
+			if err := validateNorm(fmt.Sprintf("bloque %d MoE norm", index), moe.Norm, m.Dim); err != nil {
+				return err
+			}
+			if len(moe.Experts) != moe.Config.NumExperts {
+				return fmt.Errorf("bloque %d MoE: cantidad de expertos inválida", index)
+			}
+			for expertID, expert := range moe.Experts {
+				if expert == nil || expert.Dim != m.Dim || expert.Intermediate < m.Dim {
+					return fmt.Errorf("bloque %d MoE experto %d: dimensiones inválidas", index, expertID)
+				}
+				if len(expert.WUp) != expert.Dim*expert.Intermediate || len(expert.WGate) != expert.Dim*expert.Intermediate || len(expert.WDown) != expert.Intermediate*expert.Dim {
+					return fmt.Errorf("bloque %d MoE experto %d: tamaño de matriz inválido", index, expertID)
+				}
+				if err := validateFinite(fmt.Sprintf("bloque %d MoE experto %d WUp", index, expertID), expert.WUp); err != nil {
+					return err
+				}
+				if err := validateFinite(fmt.Sprintf("bloque %d MoE experto %d WGate", index, expertID), expert.WGate); err != nil {
+					return err
+				}
+				if err := validateFinite(fmt.Sprintf("bloque %d MoE experto %d WDown", index, expertID), expert.WDown); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return nil
 }

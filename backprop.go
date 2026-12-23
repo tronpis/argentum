@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"sort"
 )
 
 const (
@@ -25,9 +26,16 @@ type adValue struct {
 }
 
 type adGraph struct {
-	nodes  []*adValue
-	params map[*float64]*adValue
-	order  []*float64
+	nodes     []*adValue
+	params    map[*float64]*adValue
+	order     []*float64
+	moeRoutes []adMoERoute
+}
+
+type adMoERoute struct {
+	numExperts int
+	experts    []int
+	weights    []*adValue
 }
 
 func newADGraph() *adGraph { return &adGraph{params: make(map[*float64]*adValue)} }
@@ -163,12 +171,72 @@ func adLinearParams(g *adGraph, values []float64) []*adValue {
 	return result
 }
 
+func adMoEExpert(g *adGraph, input []*adValue, expert *SwiGLU) []*adValue {
+	up := adProject(g, input, adLinearParams(g, expert.WUp), expert.Dim, expert.Intermediate)
+	gate := adProject(g, input, adLinearParams(g, expert.WGate), expert.Dim, expert.Intermediate)
+	for i := range up {
+		sigmoid := g.inv(g.add(g.constant(1), g.exp(g.scale(gate[i], -1))))
+		gate[i] = g.mul(up[i], g.mul(gate[i], sigmoid))
+	}
+	return adProject(g, gate, adLinearParams(g, expert.WDown), expert.Intermediate, expert.Dim)
+}
+
+// adMoEForward mantiene top-k discreto, pero deja diferenciables los logits
+// seleccionados, su softmax y todos los parámetros de los expertos activos.
+func adMoEForward(g *adGraph, block *TransformerBlock, input []*adValue) []*adValue {
+	moe := block.MoE
+	norm := adRMSNorm(g, input, adLinearParams(g, moe.Norm.Weight), moe.Norm.Eps)
+	scores := make([]*adValue, moe.Config.NumExperts)
+	for expert := range scores {
+		score := adLinearParams(g, moe.Router.Bias)[expert]
+		for d := 0; d < moe.Config.ModelDim; d++ {
+			score = g.add(score, g.mul(norm[d], g.parameter(&moe.Router.Weights[d*moe.Config.NumExperts+expert])))
+		}
+		scores[expert] = score
+	}
+	selected := make([]int, moe.Config.NumExperts)
+	for i := range selected {
+		selected[i] = i
+	}
+	sort.Slice(selected, func(i, j int) bool {
+		if scores[selected[i]].value == scores[selected[j]].value {
+			return selected[i] < selected[j]
+		}
+		return scores[selected[i]].value > scores[selected[j]].value
+	})
+	selected = selected[:moe.Config.ExpertsPerToken]
+	maxScore := scores[selected[0]].value
+	weights := make([]*adValue, len(selected))
+	denominator := g.constant(0)
+	for i, expert := range selected {
+		weights[i] = g.exp(g.sub(scores[expert], g.constant(maxScore)))
+		denominator = g.add(denominator, weights[i])
+	}
+	for i := range weights {
+		weights[i] = g.mul(weights[i], g.inv(denominator))
+	}
+	output := make([]*adValue, moe.Config.ModelDim)
+	for d := range output {
+		output[d] = g.constant(0)
+	}
+	for i, expert := range selected {
+		value := adMoEExpert(g, norm, moe.Experts[expert])
+		for d := range output {
+			output[d] = g.add(output[d], g.mul(weights[i], value[d]))
+		}
+	}
+	// Retain routing information so fullLoss can calculate the standard
+	// N * sum(load_i * mean_probability_i) auxiliary loss over the whole batch.
+	g.moeRoutes = append(g.moeRoutes, adMoERoute{numExperts: moe.Config.NumExperts, experts: selected, weights: weights})
+	return adAddVectors(g, input, output)
+}
+
 func (m *TransformerLM) fullForward(g *adGraph, tokens []int) [][]*adValue {
 	states := make([][]*adValue, len(tokens))
 	for i, token := range tokens {
 		vector := make([]*adValue, m.Dim)
 		for d := 0; d < m.Dim; d++ {
-			vector[d] = g.add(g.parameter(&m.Embeddings[token*m.Dim+d]), g.constant(positionalValue(i,d,m.Dim)))
+			vector[d] = g.add(g.parameter(&m.Embeddings[token*m.Dim+d]), g.constant(positionalValue(i, d, m.Dim)))
 		}
 		states[i] = vector
 	}
@@ -234,6 +302,10 @@ func (m *TransformerLM) fullForward(g *adGraph, tokens []int) [][]*adValue {
 			}
 			attended := adProject(g, attention, wo, m.Dim, m.Dim)
 			state := adAddVectors(g, input, attended)
+			if block.MoE != nil {
+				nextStates[position] = adMoEForward(g, block, state)
+				continue
+			}
 			normalizedFFN := adRMSNorm(g, state, ffnNormWeights, block.FFNNorm.Eps)
 			upValue := adProject(g, normalizedFFN, up, m.Dim, block.FFN.Intermediate)
 			gateValue := adProject(g, normalizedFFN, gate, m.Dim, block.FFN.Intermediate)
@@ -268,17 +340,44 @@ func (m *TransformerLM) fullLoss(tokens []int) (*adGraph, *adValue) {
 			}
 		}
 		maxLogit := math.Inf(-1)
-		for _,logit:=range logits { if logit.value>maxLogit { maxLogit=logit.value } }
+		for _, logit := range logits {
+			if logit.value > maxLogit {
+				maxLogit = logit.value
+			}
+		}
 		exponentials := make([]*adValue, m.VocabSize)
 		denominator := g.constant(0)
 		for token, logit := range logits {
-			exponentials[token] = g.exp(g.sub(logit,g.constant(maxLogit)))
+			exponentials[token] = g.exp(g.sub(logit, g.constant(maxLogit)))
 			denominator = g.add(denominator, exponentials[token])
 		}
-		logSumExp := g.add(g.log(denominator),g.constant(maxLogit))
+		logSumExp := g.add(g.log(denominator), g.constant(maxLogit))
 		loss = g.add(loss, g.sub(logSumExp, logits[target]))
 	}
-	return g, g.scale(loss, 1/float64(len(states)))
+	loss = g.scale(loss, 1/float64(len(states)))
+	if len(g.moeRoutes) > 0 && m.MoELoadBalanceLossWeight > 0 {
+		numExperts := g.moeRoutes[0].numExperts
+		loads := make([]float64, numExperts)
+		probabilities := make([]*adValue, numExperts)
+		for expert := range probabilities {
+			probabilities[expert] = g.constant(0)
+		}
+		for _, route := range g.moeRoutes {
+			for i, expert := range route.experts {
+				loads[expert]++
+				probabilities[expert] = g.add(probabilities[expert], route.weights[i])
+			}
+		}
+		totalAssignments := float64(len(g.moeRoutes))
+		auxiliary := g.constant(0)
+		for expert := range loads {
+			load := loads[expert] / totalAssignments
+			meanProbability := g.scale(probabilities[expert], 1/totalAssignments)
+			auxiliary = g.add(auxiliary, g.scale(meanProbability, load))
+		}
+		loss = g.add(loss, g.scale(auxiliary, m.MoELoadBalanceLossWeight*float64(numExperts)))
+	}
+	return g, loss
 }
 
 // TrainFull ejecuta backward sobre cada parámetro del stack: embeddings, Q/K/V/O,
@@ -286,35 +385,43 @@ func (m *TransformerLM) fullLoss(tokens []int) (*adGraph, *adValue) {
 // TrainFull applies complete reverse-mode gradients and AdamW to every
 // Transformer parameter. Weight decay is decoupled from the gradient update.
 func (m *TransformerLM) TrainFull(data []byte, steps, sequenceLength int, rate float64, seed int64) {
-	tokens:=m.Tokenizer.Encode(string(data))
-	if len(tokens)<2 { panic("el corpus debe tener al menos dos tokens BPE") }
-	random:=rand.New(rand.NewSource(seed))
-	first:=make(map[*float64]float64)
-	second:=make(map[*float64]float64)
-	const beta1,beta2,epsilon,weightDecay=0.9,0.999,1e-8,0.01
-	for step:=1;step<=steps;step++ {
-		window:=min(len(tokens),max(2,sequenceLength+1))
-		start:=random.Intn(max(1,len(tokens)-window+1))
-		batch:=tokens[start:min(len(tokens),start+window)]
-		graph,loss:=m.fullLoss(batch)
+	tokens := m.Tokenizer.Encode(string(data))
+	if len(tokens) < 2 {
+		panic("el corpus debe tener al menos dos tokens BPE")
+	}
+	random := rand.New(rand.NewSource(seed))
+	first := make(map[*float64]float64)
+	second := make(map[*float64]float64)
+	const beta1, beta2, epsilon, weightDecay = 0.9, 0.999, 1e-8, 0.01
+	for step := 1; step <= steps; step++ {
+		window := min(len(tokens), max(2, sequenceLength+1))
+		start := random.Intn(max(1, len(tokens)-window+1))
+		batch := tokens[start:min(len(tokens), start+window)]
+		graph, loss := m.fullLoss(batch)
 		graph.backward(loss)
-		globalNorm:=0.0
-		for _,node:=range graph.params { globalNorm+=node.grad*node.grad }
-		globalNorm=math.Sqrt(globalNorm)
-		clipScale:=1.0
-		if globalNorm>1 { clipScale=1/globalNorm }
-		bias1:=1-math.Pow(beta1,float64(step))
-		bias2:=1-math.Pow(beta2,float64(step))
-		for pointer,node:=range graph.params {
-			gradient:=node.grad*clipScale
-			first[pointer]=beta1*first[pointer]+(1-beta1)*gradient
-			second[pointer]=beta2*second[pointer]+(1-beta2)*gradient*gradient
-			mhat:=first[pointer]/bias1
-			vhat:=second[pointer]/bias2
-			// Decoupled decay: it is not accumulated in Adam's moments.
-			*pointer *= 1-rate*weightDecay
-			*pointer -= rate*mhat/(math.Sqrt(vhat)+epsilon)
+		globalNorm := 0.0
+		for _, node := range graph.params {
+			globalNorm += node.grad * node.grad
 		}
-		if step==1 || step%100==0 || step==steps { fmt.Printf("AdamW step %d/%d loss %.4f grad_norm %.4f\n",step,steps,loss.value,globalNorm) }
+		globalNorm = math.Sqrt(globalNorm)
+		clipScale := 1.0
+		if globalNorm > 1 {
+			clipScale = 1 / globalNorm
+		}
+		bias1 := 1 - math.Pow(beta1, float64(step))
+		bias2 := 1 - math.Pow(beta2, float64(step))
+		for pointer, node := range graph.params {
+			gradient := node.grad * clipScale
+			first[pointer] = beta1*first[pointer] + (1-beta1)*gradient
+			second[pointer] = beta2*second[pointer] + (1-beta2)*gradient*gradient
+			mhat := first[pointer] / bias1
+			vhat := second[pointer] / bias2
+			// Decoupled decay: it is not accumulated in Adam's moments.
+			*pointer *= 1 - rate*weightDecay
+			*pointer -= rate * mhat / (math.Sqrt(vhat) + epsilon)
+		}
+		if step == 1 || step%100 == 0 || step == steps {
+			fmt.Printf("AdamW step %d/%d loss %.4f grad_norm %.4f\n", step, steps, loss.value, globalNorm)
+		}
 	}
 }
