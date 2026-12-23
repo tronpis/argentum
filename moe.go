@@ -303,6 +303,24 @@ func (w *RPCExpertWorker) Forward(batch ExpertBatch, result *ExpertBatchResult) 
 
 type RPCTransport struct{ Clients map[int]*rpc.Client }
 
+// Close libera todas las conexiones de los workers RPC. Es seguro llamarlo
+// varias veces; devuelve el primer error de cierre que encuentre.
+func (t *RPCTransport) Close() error {
+	if t == nil {
+		return nil
+	}
+	var first error
+	for shard, client := range t.Clients {
+		if client == nil {
+			continue
+		}
+		if err := client.Close(); err != nil && first == nil {
+			first = fmt.Errorf("cerrar conexión del shard %d: %w", shard, err)
+		}
+	}
+	return first
+}
+
 func DialRPCShards(addresses map[int]string) (*RPCTransport, error) {
 	transport := &RPCTransport{Clients: make(map[int]*rpc.Client, len(addresses))}
 	for shard, address := range addresses {

@@ -192,6 +192,7 @@ go ServeExpertShard(listener, shard)
 transport, _ := DialRPCShards(map[int]string{0: "worker-0:9001"})
 runtime.Transport = transport
 outputs, balanceLoss, _ := runtime.Forward(ctx, tokenVectors)
+defer transport.Close()
 ```
 
 `New10TMoEConfig` calcula 9.999.992.487.936 parámetros en los expertos SwiGLU, antes de router, atención y normas, y reserva un presupuesto total de 10.000.000.000.000. `NewLocalMoERuntime` es solo para configuraciones pequeñas; para 10T se debe usar `NewRemoteMoERuntime` y arrancar un worker real por shard.
@@ -203,3 +204,5 @@ El conteo de memoria se puede consultar por worker con `config.ExpertsInShard(sh
 El router usa un desempate estable por ID de experto cuando dos scores son iguales, lo que mejora la reproducibilidad entre ejecuciones. Además, el forward rechaza valores `NaN` o infinitos en las activaciones antes de calcular logits, probabilidades o balance loss.
 
 Para una implementación física de 10T se necesitan muchos nodos, almacenamiento distribuido, checkpoints particionados y un backend de comunicación de alto rendimiento; el transporte RPC incluido es funcional y sirve como baseline, pero para producción conviene sustituirlo por NCCL/RDMA.
+
+`RPCTransport.Close()` cierra las conexiones TCP de todos los shards y debe llamarse cuando termina el coordinador para liberar sockets y recursos de red.

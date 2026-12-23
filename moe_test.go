@@ -135,17 +135,16 @@ func TestMoERPCTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		for _, client := range transport.Clients {
-			_ = client.Close()
-		}
-	}()
+	defer func() { _ = transport.Close() }()
 	runtime, err := NewLocalMoERuntime(config, 72)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runtime.Transport = transport
 	if _, _, err := runtime.Forward(context.Background(), [][]float64{{1, 0}, {0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := transport.Close(); err != nil {
 		t.Fatal(err)
 	}
 }
