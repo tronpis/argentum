@@ -265,4 +265,13 @@ err := transport.ApplyGradients(ctx, map[int]ExpertGradientBatch{
 })
 ```
 
-Esta API ya permite aplicar updates reales a `DenseExpert` remotos. La generación y reducción global de gradientes desde el backward de `TransformerLM`, junto con la persistencia de los momentos AdamW dentro del checkpoint distribuido, queda como el siguiente incremento; no se presenta este protocolo como un entrenador 10T completo todavía.
+Esta API ya permite aplicar updates reales a `DenseExpert` remotos. El estado del optimizer también puede persistirse y restaurarse de forma atómica:
+
+```go
+if err := SaveMoEOptimizerState("checkpoints/step-000100/optimizer.gob", optimizers); err != nil {
+    return err
+}
+optimizers, err = LoadMoEOptimizerState("checkpoints/step-000100/optimizer.gob", shards)
+```
+
+La generación y reducción global de gradientes desde el backward de `TransformerLM` todavía requiere el siguiente incremento; esta capa conserva el estado necesario para reanudar el entrenamiento una vez conectado ese backward distribuido.

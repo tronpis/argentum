@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net"
+	"path/filepath"
 	"testing"
 )
 
@@ -49,5 +50,28 @@ func TestRPCTransportAppliesGradients(t *testing.T) {
 	}
 	if expert.WUp[0] == before {
 		t.Fatal("el worker RPC no aplicó el gradiente")
+	}
+}
+
+func TestMoEOptimizerStateRoundTrip(t *testing.T) {
+	config := MoEConfig{NumExperts: 1, ExpertsPerToken: 1, ModelDim: 2, ExpertHiddenDim: 4, CapacityFactor: 1, NumShards: 1}
+	shard := NewExpertShard(0, config, 303)
+	optimizer := NewExpertShardOptimizer(shard)
+	expert := shard.Experts[0].(*DenseExpert)
+	gradient := DenseExpertGradient{WUp: make([]float64, len(expert.WUp)), WGate: make([]float64, len(expert.WGate)), WDown: make([]float64, len(expert.WDown))}
+	gradient.WUp[0] = 1
+	if err := optimizer.Apply(ExpertGradientBatch{Step: 3, Gradients: map[int]DenseExpertGradient{0: gradient}}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "optimizer.gob")
+	if err := SaveMoEOptimizerState(path, map[int]*ExpertShardOptimizer{0: optimizer}); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := LoadMoEOptimizerState(path, map[int]*ExpertShard{0: shard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored[0].Step != optimizer.Step || len(restored[0].Moments[0].FirstUp) != len(expert.WUp) {
+		t.Fatalf("estado AdamW no restaurado: %+v", restored[0])
 	}
 }
