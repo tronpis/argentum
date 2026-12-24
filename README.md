@@ -164,6 +164,19 @@ lm.TrainFull(corpus, 1000, 64, 0.001, 42)
 
 `TrainFull` propaga gradientes por RMSNorm, router, softmax de los expertos seleccionados y las tres matrices de cada experto activo. La selección top-k es discreta durante cada forward; los scores y pesos softmax dentro del conjunto seleccionado sí son diferenciables. La pérdida auxiliar usa `N * sum(load_i * mean_probability_i)` y se suma al objetivo con `MoELoadBalanceLossWeight`; el `router z-loss`, configurable con `MoERouterZLossWeight`, penaliza logits globales demasiado grandes. Esta primera integración es local (`NumShards=1`); el runtime RPC distribuido queda como la siguiente capa para entrenar expertos repartidos entre workers.
 
+### Checkpoints distribuidos por shard
+
+La Fase 2 añade persistencia particionada para modelos Transformer-MoE:
+
+```go
+if err := SaveDistributedMoECheckpoint("checkpoints/step-000100", lm); err != nil {
+    panic(err)
+}
+restored, manifest, err := LoadDistributedMoECheckpoint("checkpoints/step-000100")
+```
+
+El directorio contiene `manifest.json`, `model.gob` y un `shard-XXXX.gob` por shard. El modelo base guarda embeddings, atención, normas y router sin duplicar las matrices expertas; cada shard guarda solamente los expertos que le corresponden. El manifest incluye versión, geometría y SHA-256 de cada archivo. La escritura se realiza en un directorio temporal y se instala atómicamente; la carga verifica todos los checksums antes de reconstruir y validar el modelo.
+
 ## Desarrollo
 
 ```bash
