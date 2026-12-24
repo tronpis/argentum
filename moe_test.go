@@ -137,6 +137,10 @@ func TestMoERPCTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = transport.Close() }()
+	if err := transport.Health(context.Background()); err != nil {
+		t.Fatalf("health check falló: %v", err)
+	}
+	transport.RetryLimit = 2
 	runtime, err := NewLocalMoERuntime(config, 72)
 	if err != nil {
 		t.Fatal(err)

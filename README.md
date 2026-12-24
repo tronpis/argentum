@@ -241,3 +241,14 @@ Para una implementación física de 10T se necesitan muchos nodos, almacenamient
 `RPCTransport.Close()` cierra las conexiones TCP de todos los shards y debe llamarse cuando termina el coordinador para liberar sockets y recursos de red.
 
 Para apagar workers de forma controlada, usa `ServeExpertShardContext(ctx, listener, shard)`: al cancelar `ctx`, el listener se cierra y la función termina con `context.Canceled`. `ServeExpertShard` sigue disponible como atajo para procesos que deben permanecer activos hasta que el listener sea cerrado externamente.
+
+Antes de iniciar entrenamiento o inferencia distribuida, el coordinador puede comprobar todos los workers y configurar reintentos transitorios:
+
+```go
+if err := transport.Health(ctx); err != nil {
+    return err
+}
+transport.RetryLimit = 2
+```
+
+`Health` invoca `RPCExpertWorker.Health` en cada shard; `Exchange` reintenta llamadas fallidas hasta `RetryLimit` veces y siempre respeta la cancelación del contexto.

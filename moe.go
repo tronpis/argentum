@@ -10,6 +10,7 @@ import (
 	"net/rpc"
 	"sort"
 	"sync"
+	"time"
 )
 
 // MoEConfig describe un presupuesto de expertos sin materializar todos sus
@@ -287,6 +288,14 @@ func (t *LocalTransport) Exchange(ctx context.Context, batches map[int]ExpertBat
 // RPCExpertWorker permite ejecutar un ExpertShard en otro proceso o nodo.
 type RPCExpertWorker struct{ Shard *ExpertShard }
 
+func (w *RPCExpertWorker) Health(_ struct{}, healthy *bool) error {
+	if w == nil || w.Shard == nil {
+		return errors.New("worker sin shard")
+	}
+	*healthy = true
+	return nil
+}
+
 func (w *RPCExpertWorker) Forward(batch ExpertBatch, result *ExpertBatchResult) error {
 	if w.Shard == nil {
 		return errors.New("worker sin shard")
@@ -301,7 +310,30 @@ func (w *RPCExpertWorker) Forward(batch ExpertBatch, result *ExpertBatchResult) 
 	return nil
 }
 
-type RPCTransport struct{ Clients map[int]*rpc.Client }
+type RPCTransport struct {
+	Clients    map[int]*rpc.Client
+	RetryLimit int
+}
+
+// Health verifica todos los workers antes de comenzar un dispatch.
+func (t *RPCTransport) Health(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("contexto RPC nulo")
+	}
+	for shard, client := range t.Clients {
+		if client == nil {
+			return fmt.Errorf("RPC client para shard %d no disponible", shard)
+		}
+		var healthy bool
+		if err := t.callWithRetry(ctx, client, "RPCExpertWorker.Health", struct{}{}, &healthy); err != nil {
+			return fmt.Errorf("health check del shard %d: %w", shard, err)
+		}
+		if !healthy {
+			return fmt.Errorf("shard %d reportó estado no saludable", shard)
+		}
+	}
+	return nil
+}
 
 // Close libera todas las conexiones de los workers RPC. Es seguro llamarlo
 // varias veces; devuelve el primer error de cierre que encuentre.
@@ -397,7 +429,7 @@ func (t *RPCTransport) Exchange(ctx context.Context, batches map[int]ExpertBatch
 			defer wg.Done()
 			done := make(chan error, 1)
 			var result ExpertBatchResult
-			go func() { done <- c.Call("RPCExpertWorker.Forward", b, &result) }()
+			go func() { done <- t.callWithRetry(ctx, c, "RPCExpertWorker.Forward", b, &result) }()
 			select {
 			case err := <-done:
 				if err != nil {
@@ -423,6 +455,36 @@ func (t *RPCTransport) Exchange(ctx context.Context, batches map[int]ExpertBatch
 	}
 	wg.Wait()
 	return results, first
+}
+
+func (t *RPCTransport) callWithRetry(ctx context.Context, client *rpc.Client, method string, request, response any) error {
+	attempts := t.RetryLimit + 1
+	if attempts < 1 {
+		attempts = 1
+	}
+	var last error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := client.Call(method, request, response); err == nil {
+			return nil
+		} else {
+			last = err
+		}
+		if attempt+1 < attempts {
+			timer := time.NewTimer(10 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				if !timer.Stop() {
+					<-timer.C
+				}
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	return last
 }
 
 type MoERuntime struct {
