@@ -285,8 +285,12 @@ func (t *LocalTransport) Exchange(ctx context.Context, batches map[int]ExpertBat
 	return results, first
 }
 
-// RPCExpertWorker permite ejecutar un ExpertShard en otro proceso o nodo.
-type RPCExpertWorker struct{ Shard *ExpertShard }
+// RPCExpertWorker permite ejecutar un ExpertShard y actualizarlo en otro
+// proceso o nodo.
+type RPCExpertWorker struct {
+	Shard     *ExpertShard
+	Optimizer *ExpertShardOptimizer
+}
 
 func (w *RPCExpertWorker) Health(_ struct{}, healthy *bool) error {
 	if w == nil || w.Shard == nil {
@@ -378,7 +382,7 @@ func ServeExpertShardContext(ctx context.Context, listener net.Listener, shard *
 		return errors.New("listener del worker nulo")
 	}
 	server := rpc.NewServer()
-	if err := server.RegisterName("RPCExpertWorker", &RPCExpertWorker{Shard: shard}); err != nil {
+	if err := server.RegisterName("RPCExpertWorker", &RPCExpertWorker{Shard: shard, Optimizer: NewExpertShardOptimizer(shard)}); err != nil {
 		return err
 	}
 	closed := make(chan struct{})

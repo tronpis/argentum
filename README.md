@@ -252,3 +252,17 @@ transport.RetryLimit = 2
 ```
 
 `Health` invoca `RPCExpertWorker.Health` en cada shard; `Exchange` reintenta llamadas fallidas hasta `RetryLimit` veces y siempre respeta la cancelación del contexto.
+
+La siguiente capa de entrenamiento distribuido añade `ExpertGradientBatch`, `ExpertShardOptimizer` y `RPCTransport.ApplyGradients`. Cada worker mantiene sus momentos AdamW, aplica clipping por norma global del batch, weight decay y rechaza steps repetidos o gradientes no finitos:
+
+```go
+transport.RetryLimit = 2
+err := transport.ApplyGradients(ctx, map[int]ExpertGradientBatch{
+    shardID: {
+        Step: 1,
+        Gradients: map[int]DenseExpertGradient{expertID: gradient},
+    },
+})
+```
+
+Esta API ya permite aplicar updates reales a `DenseExpert` remotos. La generación y reducción global de gradientes desde el backward de `TransformerLM`, junto con la persistencia de los momentos AdamW dentro del checkpoint distribuido, queda como el siguiente incremento; no se presenta este protocolo como un entrenador 10T completo todavía.
