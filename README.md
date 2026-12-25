@@ -274,4 +274,12 @@ if err := SaveMoEOptimizerState("checkpoints/step-000100/optimizer.gob", optimiz
 optimizers, err = LoadMoEOptimizerState("checkpoints/step-000100/optimizer.gob", shards)
 ```
 
-La generación y reducción global de gradientes desde el backward de `TransformerLM` todavía requiere el siguiente incremento; esta capa conserva el estado necesario para reanudar el entrenamiento una vez conectado ese backward distribuido.
+El backward ya puede producir estos batches directamente:
+
+```go
+loss, batches, err := lm.BuildMoEGradientBatches(tokens, step)
+reduced, err := ReduceExpertGradientBatches(batches, anotherMicrobatch)
+err = transport.ApplyGradients(ctx, reduced)
+```
+
+`BuildMoEGradientBatches` extrae los gradientes de los expertos activos desde el `adGraph`; `ReduceExpertGradientBatches` suma microbatches sin compartir memoria con sus entradas. La reducción global entre réplicas y la sincronización de router/atención todavía requieren un backend colectivo como siguiente incremento; los updates de expertos y su estado AdamW ya pueden viajar y reanudarse por shard.
