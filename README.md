@@ -283,3 +283,11 @@ err = transport.ApplyGradients(ctx, reduced)
 ```
 
 `BuildMoEGradientBatches` extrae los gradientes de los expertos activos desde el `adGraph`; `ReduceExpertGradientBatches` suma microbatches sin compartir memoria con sus entradas. La reducción global entre réplicas y la sincronización de router/atención todavía requieren un backend colectivo como siguiente incremento; los updates de expertos y su estado AdamW ya pueden viajar y reanudarse por shard.
+
+Para coordinar un paso del flujo actualmente implementado puede usarse `TrainDistributedMoEStep`:
+
+```go
+loss, err := TrainDistributedMoEStep(ctx, lm, tokens, step, transport)
+```
+
+La función valida las dependencias, comprueba la salud de los workers, ejecuta el backward local, agrupa los gradientes de expertos por shard y aplica los updates remotos mediante `RPCTransport`. En esta fase el router, la atención y los embeddings permanecen en el coordinador; por lo tanto, esta API implementa el entrenamiento distribuido real de los expertos, pero todavía no una reducción colectiva extremo a extremo de todos los parámetros del modelo 10T.
