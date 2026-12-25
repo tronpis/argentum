@@ -25,12 +25,16 @@ func TestTrainDistributedMoEStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer transport.Close()
-	before := workerExpert.WUp[0]
+	beforeExpert := workerExpert.WUp[0]
+	beforeRouter := model.Stack.Blocks[0].MoE.Router.Weights[0]
 	loss, err := TrainDistributedMoEStep(context.Background(), model, model.Tokenizer.Encode("abc"), 1, transport)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loss <= 0 || workerExpert.WUp[0] == before {
-		t.Fatalf("paso distribuido no aplicó update: loss=%v before=%v after=%v", loss, before, workerExpert.WUp[0])
+	if loss <= 0 || workerExpert.WUp[0] == beforeExpert {
+		t.Fatalf("paso distribuido no aplicó update al experto: loss=%v before=%v after=%v", loss, beforeExpert, workerExpert.WUp[0])
+	}
+	if model.Stack.Blocks[0].MoE.Router.Weights[0] == beforeRouter {
+		t.Fatalf("paso distribuido no aplicó update al router: before=%v after=%v", beforeRouter, model.Stack.Blocks[0].MoE.Router.Weights[0])
 	}
 }

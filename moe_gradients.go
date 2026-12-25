@@ -9,18 +9,34 @@ import (
 // extrae los gradientes de los expertos que participaron en el top-k. Los
 // gradientes quedan agrupados por shard y son compatibles con ApplyGradients.
 func (m *TransformerLM) BuildMoEGradientBatches(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, error) {
+	loss, batches, _, err := m.buildMoEGradientBatches(tokens, step)
+	return loss, batches, err
+}
+
+// BuildMoEGradientBatchesWithRouter extraecha también los gradientes de los
+// routers del coordinador, además de los gradientes de expertos por shard.
+func (m *TransformerLM) BuildMoEGradientBatchesWithRouter(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, error) {
+	return m.buildMoEGradientBatches(tokens, step)
+}
+
+func (m *TransformerLM) buildMoEGradientBatches(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, error) {
 	if m == nil || m.Stack == nil {
-		return 0, nil, fmt.Errorf("modelo Transformer nulo")
+		return 0, nil, RouterGradientBatch{}, fmt.Errorf("modelo Transformer nulo")
 	}
 	if len(tokens) < 2 {
-		return 0, nil, fmt.Errorf("se requieren al menos dos tokens")
+		return 0, nil, RouterGradientBatch{}, fmt.Errorf("se requieren al menos dos tokens")
 	}
 	graph, loss := m.fullLoss(tokens)
 	graph.backward(loss)
 	batches := make(map[int]ExpertGradientBatch)
-	for _, block := range m.Stack.Blocks {
+	routerBatch := RouterGradientBatch{Step: step, Layers: make(map[int]RouterGradient)}
+	for layer, block := range m.Stack.Blocks {
 		if block == nil || block.MoE == nil {
 			continue
+		}
+		routerBatch.Layers[layer] = RouterGradient{
+			Weights: extractGradients(graph, block.MoE.Router.Weights),
+			Bias:    extractGradients(graph, block.MoE.Router.Bias),
 		}
 		config := block.MoE.Config
 		for expertID, expert := range block.MoE.Experts {
@@ -38,7 +54,7 @@ func (m *TransformerLM) BuildMoEGradientBatches(tokens []int, step uint64) (floa
 			batches[shard] = batch
 		}
 	}
-	return loss.value, batches, nil
+	return loss.value, batches, routerBatch, nil
 }
 
 func extractGradients(graph *adGraph, parameters []float64) []float64 {

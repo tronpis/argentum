@@ -18,6 +18,7 @@ type TransformerLM struct {
 	Stack                    *TransformerStack
 	MoELoadBalanceLossWeight float64
 	MoERouterZLossWeight     float64
+	MoERouterOptimizer       *MoERouterOptimizer
 }
 
 func NewTransformerLM(config AttentionConfig, layers, intermediate int, seed int64) (*TransformerLM, error) {
@@ -62,6 +63,9 @@ func NewTransformerLMWithTokenizerAndStack(config AttentionConfig, layers, inter
 		Stack:                    stack,
 		MoELoadBalanceLossWeight: 0.01,
 		MoERouterZLossWeight:     0.001,
+	}
+	if useMoE {
+		lm.MoERouterOptimizer = NewMoERouterOptimizer()
 	}
 	r := rand.New(rand.NewSource(seed))
 	scale := 1 / math.Sqrt(float64(config.Dim))

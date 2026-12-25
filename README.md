@@ -284,6 +284,16 @@ err = transport.ApplyGradients(ctx, reduced)
 
 `BuildMoEGradientBatches` extrae los gradientes de los expertos activos desde el `adGraph`; `ReduceExpertGradientBatches` suma microbatches sin compartir memoria con sus entradas. La reducción global entre réplicas y la sincronización de router/atención todavía requieren un backend colectivo como siguiente incremento; los updates de expertos y su estado AdamW ya pueden viajar y reanudarse por shard.
 
+La fase siguiente extrae también `RouterGradientBatch` desde el mismo backward. `ReduceRouterGradientBatches` permite sumar gradientes de réplicas sin aliasing y `MoERouterOptimizer` aplica AdamW con clipping global y estado de momentos por capa al router del coordinador:
+
+```go
+loss, expertBatches, routerBatch, err := lm.BuildMoEGradientBatchesWithRouter(tokens, step)
+routerBatch, err = ReduceRouterGradientBatches(routerBatch, replicaRouterBatch)
+err = lm.MoERouterOptimizer.Apply(lm, routerBatch)
+```
+
+`TrainDistributedMoEStep` integra esta actualización junto con los updates RPC de expertos. Esto sincroniza gradientes de router cuando el coordinador recibe batches de réplicas; la reducción colectiva de atención y embeddings sigue pendiente.
+
 Para coordinar un paso del flujo actualmente implementado puede usarse `TrainDistributedMoEStep`:
 
 ```go
