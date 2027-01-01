@@ -333,3 +333,23 @@ loss, err := TrainDistributedMoEStep(ctx, lm, tokens, step, transport)
 ```
 
 Cuando `transport.Collective` no es nil, `TrainDistributedMoEStep` entra automáticamente en la barrera antes de aplicar cualquier optimizer, evitando que cada coordinador actualice con gradientes locales distintos. La implementación actual usa un servidor de rendezvous central como baseline funcional; para producción 10T conviene reemplazar el transporte por un backend de collectives con RDMA/NCCL manteniendo el contrato de `CollectiveGradientBundle`.
+
+### Sharding físico de pesos y estado del optimizer
+
+`NewMoEParameterShardPlan` calcula el ownership exacto de cada experto, parámetros, bytes de pesos y bytes de estado AdamW por shard. Para 10T, cada parámetro experto representa 8 bytes de peso y 16 bytes adicionales para los dos momentos AdamW; ningún coordinador necesita reservar el conjunto completo:
+
+```go
+plan, _ := NewMoEParameterShardPlan(New10TMoEConfig())
+for _, shard := range plan.Shards {
+    fmt.Printf("shard %d: %d expertos, %d bytes totales\n", shard.ShardID, shard.ExpertCount, shard.TotalBytes)
+}
+```
+
+Los pesos ya se guardan en `shard-XXXX.gob`; el estado del optimizer puede persistirse de forma igualmente particionada:
+
+```go
+SaveShardedMoEOptimizerState("checkpoints/step-000100/optimizer", optimizers, plan)
+optimizers, err := LoadShardedMoEOptimizerState("checkpoints/step-000100/optimizer", shards, plan)
+```
+
+La carga valida ownership, geometría, cobertura completa, checksums y compatibilidad con el shard local. Así, cada worker restaura únicamente sus expertos y sus momentos AdamW, evitando un archivo monolítico de optimizer para la escala 10T.
