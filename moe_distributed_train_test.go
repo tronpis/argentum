@@ -28,6 +28,10 @@ func TestTrainDistributedMoEStep(t *testing.T) {
 	beforeExpert := workerExpert.WUp[0]
 	beforeRouter := model.Stack.Blocks[0].MoE.Router.Weights[0]
 	beforeAttention := model.Stack.Blocks[0].Attention.WQ[0]
+	beforeEmbedding := model.Embeddings[0]
+	beforeAttentionNorm := model.Stack.Blocks[0].Attention.Norm.Weight[0]
+	beforeMoENorm := model.Stack.Blocks[0].MoE.Norm.Weight[0]
+	beforeStackNorm := model.Stack.Norm.Weight[0]
 	loss, err := TrainDistributedMoEStep(context.Background(), model, model.Tokenizer.Encode("abc"), 1, transport)
 	if err != nil {
 		t.Fatal(err)
@@ -40,5 +44,11 @@ func TestTrainDistributedMoEStep(t *testing.T) {
 	}
 	if model.Stack.Blocks[0].Attention.WQ[0] == beforeAttention {
 		t.Fatalf("paso distribuido no aplicó update a attention: before=%v after=%v", beforeAttention, model.Stack.Blocks[0].Attention.WQ[0])
+	}
+	if model.Embeddings[0] == beforeEmbedding {
+		t.Fatalf("paso distribuido no aplicó update a embeddings")
+	}
+	if model.Stack.Blocks[0].Attention.Norm.Weight[0] == beforeAttentionNorm || model.Stack.Blocks[0].MoE.Norm.Weight[0] == beforeMoENorm || model.Stack.Norm.Weight[0] == beforeStackNorm {
+		t.Fatalf("paso distribuido no aplicó update a todas las RMSNorm")
 	}
 }

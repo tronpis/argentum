@@ -9,34 +9,42 @@ import (
 // extrae los gradientes de los expertos que participaron en el top-k. Los
 // gradientes quedan agrupados por shard y son compatibles con ApplyGradients.
 func (m *TransformerLM) BuildMoEGradientBatches(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, error) {
-	loss, batches, _, _, err := m.buildMoEGradientBatches(tokens, step)
+	loss, batches, _, _, _, err := m.buildMoEGradientBatches(tokens, step)
 	return loss, batches, err
 }
 
 // BuildMoEGradientBatchesWithRouter extraecha también los gradientes de los
 // routers del coordinador, además de los gradientes de expertos por shard.
 func (m *TransformerLM) BuildMoEGradientBatchesWithRouter(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, error) {
-	loss, batches, router, _, err := m.buildMoEGradientBatches(tokens, step)
+	loss, batches, router, _, _, err := m.buildMoEGradientBatches(tokens, step)
 	return loss, batches, router, err
 }
 
 // BuildMoEGradientBatchesWithAttention extrae expertos, router y attention.
 func (m *TransformerLM) BuildMoEGradientBatchesWithAttention(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, AttentionGradientBatch, error) {
+	loss, batches, router, attention, _, err := m.buildMoEGradientBatches(tokens, step)
+	return loss, batches, router, attention, err
+}
+
+// BuildMoEGradientBatchesWithCore extrae expertos, router, attention,
+// embeddings y RMSNorm desde una única pasada de backward.
+func (m *TransformerLM) BuildMoEGradientBatchesWithCore(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, AttentionGradientBatch, EmbeddingRMSNormGradientBatch, error) {
 	return m.buildMoEGradientBatches(tokens, step)
 }
 
-func (m *TransformerLM) buildMoEGradientBatches(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, AttentionGradientBatch, error) {
+func (m *TransformerLM) buildMoEGradientBatches(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, AttentionGradientBatch, EmbeddingRMSNormGradientBatch, error) {
 	if m == nil || m.Stack == nil {
-		return 0, nil, RouterGradientBatch{}, AttentionGradientBatch{}, fmt.Errorf("modelo Transformer nulo")
+		return 0, nil, RouterGradientBatch{}, AttentionGradientBatch{}, EmbeddingRMSNormGradientBatch{}, fmt.Errorf("modelo Transformer nulo")
 	}
 	if len(tokens) < 2 {
-		return 0, nil, RouterGradientBatch{}, AttentionGradientBatch{}, fmt.Errorf("se requieren al menos dos tokens")
+		return 0, nil, RouterGradientBatch{}, AttentionGradientBatch{}, EmbeddingRMSNormGradientBatch{}, fmt.Errorf("se requieren al menos dos tokens")
 	}
 	graph, loss := m.fullLoss(tokens)
 	graph.backward(loss)
 	batches := make(map[int]ExpertGradientBatch)
 	routerBatch := RouterGradientBatch{Step: step, Layers: make(map[int]RouterGradient)}
 	attentionBatch := AttentionGradientBatch{Step: step, Layers: make(map[int]AttentionGradient)}
+	coreBatch := EmbeddingRMSNormGradientBatch{Step: step, Embeddings: extractGradients(graph, m.Embeddings), Norms: make(map[string][]float64)}
 	for layer, block := range m.Stack.Blocks {
 		if block == nil {
 			continue
@@ -46,10 +54,13 @@ func (m *TransformerLM) buildMoEGradientBatches(tokens []int, step uint64) (floa
 				WQ: extractGradients(graph, block.Attention.WQ), WK: extractGradients(graph, block.Attention.WK),
 				WV: extractGradients(graph, block.Attention.WV), WO: extractGradients(graph, block.Attention.WO),
 			}
+			coreBatch.Norms[fmt.Sprintf("block:%d:attention", layer)] = extractGradients(graph, block.Attention.Norm.Weight)
 		}
 		if block.MoE == nil {
+			coreBatch.Norms[fmt.Sprintf("block:%d:ffn", layer)] = extractGradients(graph, block.FFNNorm.Weight)
 			continue
 		}
+		coreBatch.Norms[fmt.Sprintf("block:%d:moe", layer)] = extractGradients(graph, block.MoE.Norm.Weight)
 		routerBatch.Layers[layer] = RouterGradient{
 			Weights: extractGradients(graph, block.MoE.Router.Weights),
 			Bias:    extractGradients(graph, block.MoE.Router.Bias),
@@ -70,7 +81,8 @@ func (m *TransformerLM) buildMoEGradientBatches(tokens []int, step uint64) (floa
 			batches[shard] = batch
 		}
 	}
-	return loss.value, batches, routerBatch, attentionBatch, nil
+	coreBatch.Norms["stack"] = extractGradients(graph, m.Stack.Norm.Weight)
+	return loss.value, batches, routerBatch, attentionBatch, coreBatch, nil
 }
 
 func extractGradients(graph *adGraph, parameters []float64) []float64 {

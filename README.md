@@ -300,7 +300,15 @@ attentionBatch, err = ReduceAttentionGradientBatches(attentionBatch, replicaAtte
 err = lm.MoEAttentionOptimizer.Apply(lm, attentionBatch)
 ```
 
-`MoEAttentionOptimizer` actualiza `WQ`, `WK`, `WV` y `WO` con AdamW, clipping global y momentos separados por capa. La coordinación colectiva de embeddings y RMSNorm sigue pendiente.
+`MoEAttentionOptimizer` actualiza `WQ`, `WK`, `WV` y `WO` con AdamW, clipping global y momentos separados por capa. La fase de embeddings y RMSNorm añade `EmbeddingRMSNormGradientBatch`, `ReduceEmbeddingRMSNormGradientBatches` y `MoECoreOptimizer`:
+
+```go
+loss, experts, router, attention, core, err := lm.BuildMoEGradientBatchesWithCore(tokens, step)
+core, err = ReduceEmbeddingRMSNormGradientBatches(core, replicaCoreBatch)
+err = lm.MoECoreOptimizer.Apply(lm, core)
+```
+
+`MoECoreOptimizer` actualiza la matriz de embeddings atada y las RMSNorm de atención, FFN/MoE y salida final con AdamW, clipping global y momentos separados por parámetro. La matriz de embeddings incluye los gradientes de entrada y de la cabeza de logits atada, acumulados por el backward.
 
 Para coordinar un paso del flujo actualmente implementado puede usarse `TrainDistributedMoEStep`:
 
@@ -308,4 +316,4 @@ Para coordinar un paso del flujo actualmente implementado puede usarse `TrainDis
 loss, err := TrainDistributedMoEStep(ctx, lm, tokens, step, transport)
 ```
 
-La función valida las dependencias, comprueba la salud de los workers, ejecuta el backward local, agrupa los gradientes de expertos por shard y aplica los updates remotos mediante `RPCTransport`; además actualiza router y attention en el coordinador. Embeddings y RMSNorm todavía no tienen reducción colectiva, por lo que aún no se afirma entrenamiento extremo a extremo completo del modelo 10T.
+La función valida las dependencias, comprueba la salud de los workers, ejecuta el backward local, agrupa los gradientes de expertos por shard y aplica los updates remotos mediante `RPCTransport`; además actualiza router, attention, embeddings y RMSNorm en el coordinador. La API de reducción permite combinar batches de réplicas, pero todavía falta un backend colectivo automático para conectar coordinadores y completar el entrenamiento extremo a extremo del modelo 10T.
