@@ -25,6 +25,22 @@ func TestTrainDistributedMoEStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer transport.Close()
+	collective, err := NewCollectiveServer(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collectiveListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer collectiveListener.Close()
+	collectiveCtx, cancelCollective := context.WithCancel(context.Background())
+	defer cancelCollective()
+	go func() { _ = ServeCollectiveContext(collectiveCtx, collectiveListener, collective) }()
+	transport.Collective, err = DialCollective(collectiveListener.Addr().String(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	beforeExpert := workerExpert.WUp[0]
 	beforeRouter := model.Stack.Blocks[0].MoE.Router.Weights[0]
 	beforeAttention := model.Stack.Blocks[0].Attention.WQ[0]

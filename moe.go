@@ -317,6 +317,7 @@ func (w *RPCExpertWorker) Forward(batch ExpertBatch, result *ExpertBatchResult) 
 type RPCTransport struct {
 	Clients    map[int]*rpc.Client
 	RetryLimit int
+	Collective *RPCCollectiveClient
 }
 
 // Health verifica todos los workers antes de comenzar un dispatch.
@@ -346,6 +347,11 @@ func (t *RPCTransport) Close() error {
 		return nil
 	}
 	var first error
+	if t.Collective != nil {
+		if err := t.Collective.Close(); err != nil {
+			first = fmt.Errorf("cerrar conexión colectiva: %w", err)
+		}
+	}
 	for shard, client := range t.Clients {
 		if client == nil {
 			continue

@@ -316,4 +316,20 @@ Para coordinar un paso del flujo actualmente implementado puede usarse `TrainDis
 loss, err := TrainDistributedMoEStep(ctx, lm, tokens, step, transport)
 ```
 
-La función valida las dependencias, comprueba la salud de los workers, ejecuta el backward local, agrupa los gradientes de expertos por shard y aplica los updates remotos mediante `RPCTransport`; además actualiza router, attention, embeddings y RMSNorm en el coordinador. La API de reducción permite combinar batches de réplicas, pero todavía falta un backend colectivo automático para conectar coordinadores y completar el entrenamiento extremo a extremo del modelo 10T.
+La función valida las dependencias, comprueba la salud de los workers, ejecuta el backward local, agrupa los gradientes de expertos por shard y aplica los updates remotos mediante `RPCTransport`; además actualiza router, attention, embeddings y RMSNorm en el coordinador.
+
+### Backend colectivo automático
+
+`CollectiveServer` y `RPCCollectiveClient` implementan una barrera AllReduce real sobre TCP y `net/rpc`. El servidor espera una contribución de cada coordinador para el mismo `step`, suma expertos, router, attention, embeddings y RMSNorm, y devuelve el batch reducido a todos los participantes. El contexto permite cancelar la espera desde el coordinador.
+
+```go
+collective, _ := NewCollectiveServer(worldSize)
+listener, _ := net.Listen("tcp", ":9100")
+go ServeCollectiveContext(ctx, listener, collective)
+
+client, _ := DialCollective("coordinator-0:9100", rank)
+transport.Collective = client
+loss, err := TrainDistributedMoEStep(ctx, lm, tokens, step, transport)
+```
+
+Cuando `transport.Collective` no es nil, `TrainDistributedMoEStep` entra automáticamente en la barrera antes de aplicar cualquier optimizer, evitando que cada coordinador actualice con gradientes locales distintos. La implementación actual usa un servidor de rendezvous central como baseline funcional; para producción 10T conviene reemplazar el transporte por un backend de collectives con RDMA/NCCL manteniendo el contrato de `CollectiveGradientBundle`.

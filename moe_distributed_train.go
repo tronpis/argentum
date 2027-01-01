@@ -30,6 +30,13 @@ func TrainDistributedMoEStep(ctx context.Context, model *TransformerLM, tokens [
 	if err != nil {
 		return 0, err
 	}
+	if transport.Collective != nil {
+		bundle, err := transport.Collective.AllReduce(ctx, CollectiveGradientBundle{Step: step, Experts: batches, Router: routerBatch, Attention: attentionBatch, Core: coreBatch})
+		if err != nil {
+			return 0, fmt.Errorf("allreduce colectivo del step %d: %w", step, err)
+		}
+		batches, routerBatch, attentionBatch, coreBatch = bundle.Experts, bundle.Router, bundle.Attention, bundle.Core
+	}
 	if err := transport.ApplyGradients(ctx, batches); err != nil {
 		return 0, err
 	}
