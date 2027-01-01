@@ -367,3 +367,13 @@ losses, err := trainer.Train(ctx, [][][]int{
 ```
 
 Cada elemento externo representa un step global y cada elemento interno una ventana local. La loss devuelta es el promedio de microbatches por step; los optimizers de expertos remotos, router, attention, embeddings y RMSNorm avanzan con el mismo `step` global.
+
+### Benchmarks de rendimiento y latencia
+
+El archivo `moe_benchmark_test.go` contiene benchmarks reproducibles para extracción de gradientes, round-trip RPC de expertos, round-trip del AllReduce y un step completo del pipeline. Ejecutalos con:
+
+```bash
+go test -run '^$' -bench 'Benchmark(MoEBackwardGradientExtraction|RPCExpertRoundTrip|CollectiveAllReduceRoundTrip|DistributedMoEPipelineStep)$' -benchtime=5s -benchmem
+```
+
+Los resultados dependen de CPU, Go, tamaño de modelo, red y carga del worker. El benchmark reporta `ns/op`, bytes y allocations por operación; no debe interpretarse el modelo pequeño de prueba como una predicción de throughput 10T. Para comparar cambios, usa la misma máquina, `-count=5` y `benchstat` sobre salidas guardadas.
