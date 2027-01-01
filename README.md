@@ -353,3 +353,17 @@ optimizers, err := LoadShardedMoEOptimizerState("checkpoints/step-000100/optimiz
 ```
 
 La carga valida ownership, geometría, cobertura completa, checksums y compatibilidad con el shard local. Así, cada worker restaura únicamente sus expertos y sus momentos AdamW, evitando un archivo monolítico de optimizer para la escala 10T.
+
+### Pipeline de entrenamiento end-to-end
+
+`DistributedMoETrainer` cierra el ciclo de entrenamiento: recibe varios microbatches por step, ejecuta backward para cada uno, reduce localmente expertos/router/attention/core, entra al AllReduce colectivo si está configurado y recién después aplica los optimizers. Los steps son monotónicos y la cancelación del contexto detiene el pipeline antes del siguiente update.
+
+```go
+trainer, _ := NewDistributedMoETrainer(lm, transport)
+losses, err := trainer.Train(ctx, [][][]int{
+    {tokensA, tokensB}, // step 1: dos microbatches
+    {tokensC, tokensD}, // step 2: dos microbatches
+})
+```
+
+Cada elemento externo representa un step global y cada elemento interno una ventana local. La loss devuelta es el promedio de microbatches por step; los optimizers de expertos remotos, router, attention, embeddings y RMSNorm avanzan con el mismo `step` global.
