@@ -292,7 +292,15 @@ routerBatch, err = ReduceRouterGradientBatches(routerBatch, replicaRouterBatch)
 err = lm.MoERouterOptimizer.Apply(lm, routerBatch)
 ```
 
-`TrainDistributedMoEStep` integra esta actualización junto con los updates RPC de expertos. Esto sincroniza gradientes de router cuando el coordinador recibe batches de réplicas; la reducción colectiva de atención y embeddings sigue pendiente.
+`TrainDistributedMoEStep` integra esta actualización junto con los updates RPC de expertos. Esto sincroniza gradientes de router cuando el coordinador recibe batches de réplicas; la reducción de attention usa la misma estructura por capa:
+
+```go
+loss, expertBatches, routerBatch, attentionBatch, err := lm.BuildMoEGradientBatchesWithAttention(tokens, step)
+attentionBatch, err = ReduceAttentionGradientBatches(attentionBatch, replicaAttentionBatch)
+err = lm.MoEAttentionOptimizer.Apply(lm, attentionBatch)
+```
+
+`MoEAttentionOptimizer` actualiza `WQ`, `WK`, `WV` y `WO` con AdamW, clipping global y momentos separados por capa. La coordinación colectiva de embeddings y RMSNorm sigue pendiente.
 
 Para coordinar un paso del flujo actualmente implementado puede usarse `TrainDistributedMoEStep`:
 
@@ -300,4 +308,4 @@ Para coordinar un paso del flujo actualmente implementado puede usarse `TrainDis
 loss, err := TrainDistributedMoEStep(ctx, lm, tokens, step, transport)
 ```
 
-La función valida las dependencias, comprueba la salud de los workers, ejecuta el backward local, agrupa los gradientes de expertos por shard y aplica los updates remotos mediante `RPCTransport`. En esta fase el router, la atención y los embeddings permanecen en el coordinador; por lo tanto, esta API implementa el entrenamiento distribuido real de los expertos, pero todavía no una reducción colectiva extremo a extremo de todos los parámetros del modelo 10T.
+La función valida las dependencias, comprueba la salud de los workers, ejecuta el backward local, agrupa los gradientes de expertos por shard y aplica los updates remotos mediante `RPCTransport`; además actualiza router y attention en el coordinador. Embeddings y RMSNorm todavía no tienen reducción colectiva, por lo que aún no se afirma entrenamiento extremo a extremo completo del modelo 10T.

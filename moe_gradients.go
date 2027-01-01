@@ -9,29 +9,45 @@ import (
 // extrae los gradientes de los expertos que participaron en el top-k. Los
 // gradientes quedan agrupados por shard y son compatibles con ApplyGradients.
 func (m *TransformerLM) BuildMoEGradientBatches(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, error) {
-	loss, batches, _, err := m.buildMoEGradientBatches(tokens, step)
+	loss, batches, _, _, err := m.buildMoEGradientBatches(tokens, step)
 	return loss, batches, err
 }
 
 // BuildMoEGradientBatchesWithRouter extraecha también los gradientes de los
 // routers del coordinador, además de los gradientes de expertos por shard.
 func (m *TransformerLM) BuildMoEGradientBatchesWithRouter(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, error) {
+	loss, batches, router, _, err := m.buildMoEGradientBatches(tokens, step)
+	return loss, batches, router, err
+}
+
+// BuildMoEGradientBatchesWithAttention extrae expertos, router y attention.
+func (m *TransformerLM) BuildMoEGradientBatchesWithAttention(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, AttentionGradientBatch, error) {
 	return m.buildMoEGradientBatches(tokens, step)
 }
 
-func (m *TransformerLM) buildMoEGradientBatches(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, error) {
+func (m *TransformerLM) buildMoEGradientBatches(tokens []int, step uint64) (float64, map[int]ExpertGradientBatch, RouterGradientBatch, AttentionGradientBatch, error) {
 	if m == nil || m.Stack == nil {
-		return 0, nil, RouterGradientBatch{}, fmt.Errorf("modelo Transformer nulo")
+		return 0, nil, RouterGradientBatch{}, AttentionGradientBatch{}, fmt.Errorf("modelo Transformer nulo")
 	}
 	if len(tokens) < 2 {
-		return 0, nil, RouterGradientBatch{}, fmt.Errorf("se requieren al menos dos tokens")
+		return 0, nil, RouterGradientBatch{}, AttentionGradientBatch{}, fmt.Errorf("se requieren al menos dos tokens")
 	}
 	graph, loss := m.fullLoss(tokens)
 	graph.backward(loss)
 	batches := make(map[int]ExpertGradientBatch)
 	routerBatch := RouterGradientBatch{Step: step, Layers: make(map[int]RouterGradient)}
+	attentionBatch := AttentionGradientBatch{Step: step, Layers: make(map[int]AttentionGradient)}
 	for layer, block := range m.Stack.Blocks {
-		if block == nil || block.MoE == nil {
+		if block == nil {
+			continue
+		}
+		if block.Attention != nil {
+			attentionBatch.Layers[layer] = AttentionGradient{
+				WQ: extractGradients(graph, block.Attention.WQ), WK: extractGradients(graph, block.Attention.WK),
+				WV: extractGradients(graph, block.Attention.WV), WO: extractGradients(graph, block.Attention.WO),
+			}
+		}
+		if block.MoE == nil {
 			continue
 		}
 		routerBatch.Layers[layer] = RouterGradient{
@@ -54,7 +70,7 @@ func (m *TransformerLM) buildMoEGradientBatches(tokens []int, step uint64) (floa
 			batches[shard] = batch
 		}
 	}
-	return loss.value, batches, routerBatch, nil
+	return loss.value, batches, routerBatch, attentionBatch, nil
 }
 
 func extractGradients(graph *adGraph, parameters []float64) []float64 {

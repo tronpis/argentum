@@ -8,7 +8,7 @@ import (
 
 // TrainDistributedMoEStep ejecuta un paso de entrenamiento de expertos:
 // backward local, extracción de gradientes, health check y aplicación AdamW
-// remota por shard. El router se actualiza localmente en el coordinador.
+// remota por shard. Router y attention se actualizan en el coordinador.
 func TrainDistributedMoEStep(ctx context.Context, model *TransformerLM, tokens []int, step uint64, transport *RPCTransport) (float64, error) {
 	if ctx == nil {
 		return 0, errors.New("contexto de entrenamiento nulo")
@@ -25,7 +25,7 @@ func TrainDistributedMoEStep(ctx context.Context, model *TransformerLM, tokens [
 	if err := transport.Health(ctx); err != nil {
 		return 0, err
 	}
-	loss, batches, routerBatch, err := model.BuildMoEGradientBatchesWithRouter(tokens, step)
+	loss, batches, routerBatch, attentionBatch, err := model.BuildMoEGradientBatchesWithAttention(tokens, step)
 	if err != nil {
 		return 0, err
 	}
@@ -38,6 +38,14 @@ func TrainDistributedMoEStep(ctx context.Context, model *TransformerLM, tokens [
 		}
 		if err := model.MoERouterOptimizer.Apply(model, routerBatch); err != nil {
 			return 0, fmt.Errorf("actualizar router coordinador: %w", err)
+		}
+	}
+	if len(attentionBatch.Layers) > 0 {
+		if model.MoEAttentionOptimizer == nil {
+			model.MoEAttentionOptimizer = NewMoEAttentionOptimizer()
+		}
+		if err := model.MoEAttentionOptimizer.Apply(model, attentionBatch); err != nil {
+			return 0, fmt.Errorf("actualizar attention coordinadora: %w", err)
 		}
 	}
 	return loss, nil
